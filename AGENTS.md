@@ -15,8 +15,11 @@
 - 电源：**6S 锂电**（19.8 ~ 25.2 V）
 - 控制算法参考开源项目：`01-参考项目/wheel-legged-master`（达妙 DM-balance，含 VMC / EKF / PS2）
 
-当前阶段：**底层分模块验证已完成**（CAN 接线与使能、电源 + WS2812 灯带 + 电量显示），
-**整车平衡固件尚未整合**。详见 `docs/项目现状与待办.md`。
+当前阶段：**R30 定腿长平衡已基本平衡**（用户反馈）；**Full_Function_Demo R5**：常驻 **150 mm**、
+CH3 **增量式**高度（松手保持）、偏航 **1.00→0.45 rad/s**。R3 实机“被拉回/翻车”后 R4 关了全部 R30
+稳定项，实机一推就翻；R5 恢复 fixed_load/fixed_assist/still near_origin，只隔离位置 2.3×/trim
+（motion_used 后 x[2]=clip(path−iref,.40)、trim=0；纯零指令仍 R30 parity）。编译 0/0、主机 26/26、
+150 mm 包线 78 工况通过；**R5 实机待验证**。详见 `docs/项目现状与待办.md`。
 
 ## 2. 任务 → 先去哪找（优先查这张表）
 
@@ -27,6 +30,7 @@
 | 找现成算法/驱动实现（VMC、EKF、PID、PS2、底盘任务） | `01-参考项目/wheel-legged-master/硬件/机加版/代码/DM-balance机加工版本/User/` |
 | 看电机是怎么发使能帧、怎么解析反馈的 | 上面同目录 `User/Devices/DM_Motor/dm4310_drv.c`、`User/Bsp/can_bsp.c` |
 | 改固件、加功能、做测试程序 | `03-固件工程/`（每个工程一份 README，先读再改） |
+| 全功能整合（R30 + 运动 + 灯带/电池/SBUS/蜂鸣器 + FreeRTOS） | `03-固件工程/Full_Function_Demo/README.md` |
 | 测 SBUS 遥控器 / 看各通道数值 | `03-固件工程/SBUS_RC_Test/`（`tools/sbus_monitor.py` 图形界面；README 含协议、排错树） |
 | 结构件、装配、接线图、BOM、采购清单 | `01-参考项目/wheel-legged-master/硬件/{机加版,打印件版}/` |
 | 板子官方外设例程（ADC/IMU/WS2812/FDCAN/LCD…） | `02-硬件资料/主控板/DM-MC02/例程/CtrBoard-H7_*/` |
@@ -53,7 +57,9 @@
 ├─ 03-固件工程/
 │  ├─ CAN_Motor_Test/        CAN 接线 + 使能测试（只使能，不发运动指令）
 │  ├─ battery-ws2812-demo/   电源使能 + 三路 WS2812 + 6S 电量显示
-│  └─ SBUS_RC_Test/          SBUS 十通道遥控器测试（串口回传各通道数据）
+│  ├─ SBUS_RC_Test/          SBUS 十通道遥控器测试（串口回传各通道数据）
+│  ├─ Fixed_Balance/         R30 定腿长平衡基线（120 mm，CH6 启停）
+│  └─ Full_Function_Demo/    全功能 demo：R30 + 运动/转向/腿长 + 灯带/电池/SBUS/蜂鸣器 + FreeRTOS
 ├─ 04-工具/                  编译/烧写/清理/PDF 索引脚本
 └─ 99-临时文件/               一次性截图、草稿（可随时清空）
 ```
@@ -61,7 +67,7 @@
 ## 4. 关键事实（细节见 `docs/硬件速查.md`）
 
 - **5V 对外输出 = PC15 拉高**（U10 DCDC，最大 2 A）；只插 USB 时这一路没有输出，灯带不亮是正常的。
-- **PC13 / PC14 是两路 24V 可控输出**（高电平打开），关节电机供电走这两路，不拉高就扫不到关节电机。
+- **PC13 / PC14 是两路 24V 可控输出**（高电平打开），用户已确认本车未使用这两路，六个电机由专用手动开关控制供电。PC13/PC14 无法切断电机电源。
 - **CAN1 = FDCAN1（PD0/PD1）= 右腿**，**CAN2 = FDCAN2（PB5/PB6）= 左腿**，两个口的 ID 集合完全一样。
 - 电机 ID：关节 `CAN_ID 6 / MST_ID 3`、`CAN_ID 8 / MST_ID 4`；轮毂 `CAN_ID 1 / MST_ID 0`（左右两侧相同）。
 - 使能帧有**新旧两种格式**，老格式在新固件上会被误解析成一条 MIT 运动指令 —— 换电机/换固件时必须先确认。
@@ -74,7 +80,7 @@
 
 | 用途 | 命令 |
 |---|---|
-| 增量编译 | `.\04-工具\build.ps1 can`（或 `bat` / `sbus`，或直接给 .uvprojx 路径） |
+| 增量编译 | `.\04-工具\build.ps1 can`（或 `bat` / `sbus` / `fixed` / `full`，或直接给 .uvprojx 路径） |
 | 全量重编 | `.\04-工具\build.ps1 can -Rebuild` |
 | 清理编译中间产物 | `.\04-工具\clean_build.ps1`（`-DryRun` 只统计） |
 | 烧写（ST-Link/SWD） | `.\04-工具\flash.ps1 can` / `bat` / `sbus`，或 `-Hex <路径>`；`-Probe` 只探测 |
@@ -128,7 +134,7 @@
 - **STM32H7 的 DTCM 不能被 DMA1/DMA2 访问**：DMA 缓冲区必须在 AXI SRAM(0x24000000) 或 SRAM1~4。
   否则表现为灯带不亮、ADC 读数不动。
 - **只插 USB 时灯带不亮**：对外 5V 由 VCC_IN 经 U10 降压得到，USB 不经过这一路。必须给 24V。
-- **扫不到关节电机**：除了 CAN 线，还要确认 PC13/PC14 已拉高（24V 可控输出）、电机 `CAN_ID` 已写成 6/8。
+- **扫不到关节电机**：除了 CAN 线，还要确认实际供电支路、六电机总开关状态和电机 `CAN_ID` 已写成 6/8。
 - **PS2 和灯带抢引脚**：参考工程把舵机排针 4 行（`PE13/PE09/PA02/PA00`）全用作 PS2 接收机的
   CLK/CS/DO/DI，正好是本工作区灯带用的 3 个脚。两者不能共存，接灯带前先拔 PS2 接收机。
 - **DMA 流冲突**：开源轮腿工程的 BMI088 SPI2 占 `DMA1_Stream0/1`；本工作区的灯带 demo 特意错开到 Stream2~5。

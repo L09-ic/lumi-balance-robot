@@ -1,0 +1,510 @@
+# Full_Function_Demo · R30 平衡 + 行驶/转向/腿长 + 灯带/电池/SBUS/蜂鸣器（FreeRTOS）
+
+[下载 R5 HEX](R5_Build/Full_Function_Demo/Full_Function_Demo.hex) · [R5 构建日志](R5_Build/R5.log) · [R30 基线](../Fixed_Balance/README.md) · 旧版：R4 [HEX](R4_Build/Full_Function_Demo/Full_Function_Demo.hex) / [日志](R4_Build/R4.log)、R3 [HEX](R3_Build/Full_Function_Demo/Full_Function_Demo.hex) / [日志](R3_Build/R3.log)、R2 [HEX](R2_Build/Full_Function_Demo/Full_Function_Demo.hex) / [日志](R2_Build/R2.log)、R1 [HEX](R1_Build/Full_Function_Demo/Full_Function_Demo.hex) / [日志](R1_Build/R1.log)
+
+> **R5（2026-12-18 实机反馈“R4 一推就翻车”后）改动：折中**
+> R4 把 R30 的 `fixed_load` / `fixed_assist` / `near_origin` 全部关掉是**错的**：R30 的实机平衡
+> 正依赖这些稳定项；R4 一推杆就翻车、无法移动。R5 恢复它们（行驶中 `fixed_load` 补偿、
+> `fixed_assist` 助力/阻尼继续生效；停车到 still 后 `near_origin`/crawl 按 `path−iref` 相对参考恢复）。
+> **只保留防回拉部分**：`motion_used` 锁存仍在，运动开始后 `x[2]=clip(path−iref, 0.40)`、`trim=0`
+> （不再用 2.3× 位置增益/trim/near_origin 位置项）；纯零指令/仅 CH3 变高仍走 R30 站姿逻辑
+> （显式 120 零指令 parity 仍 **0 N·m**）。`verify_full_control` 通过、主机回归 **26/26**；**R5 未实机**。
+>
+> **R4（历史，已弃用）：运动模式隔离**
+> 用户报告 R3 “推杆走一小段后被拉回原点、行走不稳经常翻车”。根因：R30 的**站姿专用项**
+> （`fixed_position` 2.3× 位置增益 + `trim`、`near_origin`/`crawl`、`fixed_load` 补偿、`fixed_assist`
+> 低速助力/阻尼）在行驶时仍生效，而 MuJoCo 150 mm 包线验证用的是不含这些项的 live 控制器；
+> 2.3× 位置反馈 + 学到的 trim 会把车往旧参考点/原点拉，并在减速时引起摆动/翻车。
+> R4 在 `Balance` 增加 `motion_used` 锁存：一旦速度/转向命令 >0.02，HOLD 余下时间切到 live 运动控制：
+> `x[2]=clip(path−iref, 0.40)`（不用 2.3×/trim/near_origin）、不叠加 `fixed_load`、清空并跳过
+> `fixed_assist`（R30 低速助力）、`trim=0` 不再学习；纯零指令/仅 CH3 变高仍走 R30 站姿逻辑
+> （显式 120 零指令 R30 parity 仍 **0 N·m**）。CH6 回低再起控后 `motion_used` 清 0。
+> 主机回归当时 26/26；但实机“一推就翻车”，说明不能把 R30 实机稳定项全去掉。
+>
+> **R3（2026-12-18 用户要求）改动（保留）**：
+> 1. **常驻高度改为 150 mm**：`MOTION_LEG_CENTER=0.150`；HOLD 起始/回中/CH6 低后回到 150 mm（原 120）。
+> 2. **CH3 改为增量式**：摇杆自动回中，所以杆量不再直接映射绝对高度；每 2 ms 按杆量积分
+>    `leg_setpoint += axis × 0.07 m/s × dt`，杆回中即保持当前高度。范围：静止 105–160 mm，
+>    运动/减速 120–160 mm；`solve()` 腿长窗口 98..165 mm（原 98..155）。
+> 3. **偏航提速**：`turn_cap = clamp(1.00 − 0.20·|v|, 0.45, 1.00)`：静止/原地 0.80→**1.00 rad/s**、
+>    0.5 m/s 0.74→0.90、1.0 0.68→0.80、1.5 0.62→0.70、2.0 0.56→0.60、2.5 0.50、3.0 0.45（不变）。
+>    150 mm 包线（78 工况）中 13 个精确 cap 点全部 PASS；3.0 m/s 下 0.50 左转已 FAIL，故高速仍限 0.45。
+> 4. 启动提示同步为 `tgt/cmd leg=150`、`turn 1.00→0.45`；R2 的方向/容错/髋角窗口保持。
+>
+> **R2（2026-12-16 实机首测后）改动（保留）**：
+> 1. 用户实测确认摇杆功能分配正确，**只有 CH2 前后方向反了**：现在 CH2 高值=前进、低值=后退
+>    （`MOTION_SPEED_REVERSE=1`）；CH4 转向、CH3 腿长方向不动。
+> 2. **HOLD 阶段的自动停机已全部去掉**（`FULL_HOLD_NO_AUTO_STOP=1`）：R1 实测在 4.272 s 因
+>    `LIMIT_LEGS`（髋角到 -82°，pitch -7.6°）自动停机；现在 `LIMIT_LEGS / LATE / TICK / 单轮失速 /
+>    CAN / DRIVE / IMU / TX` 都不再失能，保持上一拍力矩并重试；只有 **CH6 回低、SBUS 失联、`!` 急停、
+>    IWDG 和手动总开关**会停。启动/ENABLING 阶段的严格检查不变。
+> 3. 髋角 `solve()` 窗口从 29..82° 放宽到 **27.5..83.5°**（CAD 限位 84.138° 内留 0.64°），减少触发。
+>
+> **安全提示**：3 m/s 是**指令限幅**，不是实际速度保证；R2 起在 HOLD 不再自动保护，
+> **CH6 回低和六电机手动总开关是主要保护**。首次/再次上车先架空或低速，确认方向和停机正常后再加速。
+
+## 1. 功能总览
+
+| 功能 | 实现 / 说明 |
+|---|---|
+| 平衡基线 | 沿用 `Fixed_Balance` R30 的 LQR + VMC + 轮端补偿/左轮偏置/粘滞助力/位置与速度驻留修正；R3 起默认高度 150 mm。显式 120 mm 指令时与 R30 控制律逐位一致 |
+| 前后移动 | CH2 摇杆 → 速度给定，**限幅 ±3.0 m/s**，加速度斜坡 0.60 m/s²（可改） |
+| 左转 / 右转 | CH4 摇杆 → 偏航角速度给定，**速度相关限幅 1.00（静止）→0.45（3 m/s）rad/s**（0.5→0.90、1.0→0.80、1.5→0.70、2.0→0.60、2.5→0.50），斜率 2.2 rad/s²；`yawref` 积分 + 偏航 PD |
+| 腿长伸长 / 缩短 | CH3 **增量式**高度：杆量是高度变化速率（满杆 0.07 m/s），松手保持；HOLD 起始/静止 **150 mm**；静止 105–160 mm，运动 120–160 mm；`solve()` 几何窗口 98–165 mm |
+| 电池采样与电量显示 | PC04 / ADC1_INP4（11:1 分压），6S OCV 曲线；PE09 33 颗 WS2812 电量条（20% 亮度、方向翻转、滞回、低电闪烁） |
+| 两条 30 颗灯带 | PA00 / PA02（TIM2_CH1/CH3）：READY 蓝色（保留原氛围灯效果），CAL/等待黄、HOLD 绿、STOP 红；状态变化连发 3 帧 |
+| 对外 5V | PC15 高电平使能（U10 DCDC），与原 battery demo 一致 |
+| SBUS 遥控 | PD02 / UART5，100000 8E2；CH6 启停、CH2/CH4/CH3 运动、CH9 VRA 调光；失联/失控/掉帧停机 |
+| 大功率 LED 模块 | PE13 软件 PWM 250 Hz（TIM6 25 kHz 时基），VRA 最小灭、最大最亮，100 ms 失控熄灭 |
+| 板载蜂鸣器 | PB15 / TIM12_CH2，三声上行短哔 2000/3000/4000 Hz（约 0.7 s），IMU 校准完成后播放 |
+| RTOS | FreeRTOS V10.3.1：500 Hz 控制任务由 TIM15 二值信号量节拍驱动；遥测/电池/灯带独立任务；USART1 环形缓冲 + 独立发送任务 |
+| 遥测 / 回放 | 保留 R30/T30 停机回放格式（`fixed_capture.py` 可解析），另增 `[BAT]/[ERR]/[RC]/[MOT]` 每秒诊断行 |
+
+## 2. 硬件连接
+
+沿用 R30 的电机/CAN/IMU 接线，并整合 battery-ws2812-demo 的灯带/电池/SBUS/LED/蜂鸣器：
+
+| 接口 | 配置 |
+|---|---|
+| 主控及供电 | DM-MC02，24 V（6S）；六电机由**独立手动总开关**供电；PC13/PC14（24V 可控输出）保持关闭 |
+| 左腿 CAN2 | PB5/PB6，后髋 6/3、前髋 8/4、轮 1/0，原始值 ×+1 |
+| 右腿 CAN1 | PD0/PD1，后髋 8/4、前髋 6/3、轮 1/0，原始值 ×−1；经典 CAN 1 Mbps |
+| BMI088 | SPI2，PB13/PC1/PC2_C，片选 PC0/PC3（与 R30 相同） |
+| 调试串口 | USART1：PA9=TX、PA10=RX，115200 8N1；PA10 可接单字符 `!` 急停 |
+| SBUS 接收机 | PD02 / UART5_RX（AF8），100000 8E2；板载 SBUS 口 S/5V/GND，5V 来自对外 5V |
+| 电池采样 | PC04 / ADC1_INP4；R86=100k、R87=10k，11:1；6S |
+| 电量灯带 | PE09 / TIM1_CH1，33 颗 WS2812，20% 亮度，5V 取自 PE09 同一行排针 |
+| 状态/氛围灯带 | PA00 / TIM2_CH1、PA02 / TIM2_CH3，各 30 颗 WS2812，30% 亮度，5V 取自对应行排针 |
+| 大功率 LED 模块 | PE13（TIM1_CH3 复用脚，作 GPIO 软件 PWM），250 Hz；模块自带电源，**必须共地**；PE13 非 5V 容忍，5V 上拉需电平转换 |
+| 蜂鸣器 | 板载 MLT-5020，PB15 / TIM12_CH2，无需接线 |
+
+> 只插 USB 时对外 5V 不工作，灯带/接收机不亮是正常的。灯带 5V 短路会拉死 U10；
+> 参考 `battery-ws2812-demo/README.md` 的电源排查和 `docs/硬件速查.md`。
+
+## 3. 遥控器通道
+
+默认按开源 SBUS 分支的 Mode 2 摇杆映射，并沿用已验证的 CH6/CH9：
+
+| 通道 | 用途 | 映射 |
+|---|---|---|
+| CH2 | 前后速度 | 中位 992 附近死区 ±60；**高值→前进（+），低值→后退（−）**（2026-12-16 实机确认，`MOTION_SPEED_REVERSE=1`），满量程 ±3.0 m/s |
+| CH4 | 左转 / 右转 | 中位死区 ±60；低值→左转（+偏航），高值→右转（−偏航）；满量程见 §4.2 速度相关限幅 |
+| CH3 | 腿长（增量式） | 中位死区 ±60；**高值→以 0.07 m/s 伸长、低值→以 0.07 m/s 缩短**；松手/回中→保持当前高度；HOLD 起始 150 mm；静止 105–160 mm、运动 120–160 mm；CH6 回低回 150 mm |
+| CH6 | 两段启停 | 高位 = 使能/HOLD；回低立即停控并请求六台失能；上电/复位后必须先回低 |
+| CH9 | VRA 旋钮 | 大功率 LED 亮度，最小灭、最大亮（受 `LED_DRIVER_MAX_DUTY` 限制） |
+| CH1/CH5/CH7/CH8/CH10 | 未使用 | 保留；CH5/CH7/CH8 三段/两段开关不参与控制 |
+
+串口每秒打印 `[RC] CH1..CH10`，可直接确认通道号和方向。若某轴方向相反，改
+`User/motion_config.h` 的 `MOTION_SPEED_REVERSE` / `MOTION_TURN_REVERSE` /
+`MOTION_LEG_REVERSE`；若通道不同，改 `MOTION_CH_SPEED/TURN/LEG`。VRA 通道号在
+`Core/Inc/demo_config.h` 的 `SBUS_LED_CHANNEL`（默认 CH9）。
+
+### 3.1 操作流程
+
+1. **上电前**：六电机手动总开关断开；CH6 低位；机器人放在防跌架/可滚动支撑上。
+2. **上电**：主控上电，黄灯（校准）；保持静止约 0.2 s，串口出现 `FULL CAL OK`。
+3. 电池灯带自检、蜂鸣器三声上电音，随后进入蓝灯 `READY`。
+4. **拨高 CH6**：六台使能 → 绿灯 `HOLD`；此时保持摇杆中位，腿长目标从起控姿态走到 **150 mm** 常驻高度，先让它站稳。
+5. **运动**：缓慢推 CH2 前进/后退（**CH2 向上/高值=前进**）；推 CH4 原地左/右转；**CH3 是增量式高度**：向上推以 0.07 m/s 伸长、向下推以 0.07 m/s 缩短，松手即保持当前高度（不会弹回 150）。速度/转向摇杆回中后回 0；CH6 回低后腿长目标回 150 mm。
+6. **停止**：CH6 回低，或关六电机手动总开关。异常优先断动力，不等串口/灯带。
+   *R2 起 HOLD 不再因几何/调度/反馈故障自动停机；`tol/tolwhy` 只作诊断计数，不会失能。*
+7. **急停 `!`**：USART1 收到 `!` 会永久锁存停止（需复位/断电）。
+
+## 4. 控制律与运动限制
+
+### 4.1 与 R30 的关系
+
+- 新工程复制了 `Stand_Balance/User/{balance.c,stand.h,gains.h,attitude_filter.h,imu.c,motor.h}` 与
+  `Fixed_Balance/User/{fixed_motion.h,motor.c}`，保留 R30 的全部行为宏（`FIXED_DIRECT`、`FIXED_FAST`、
+  `FIXED_NO_RUN_ENVELOPE`、`FIXED_R17..R30`），工程定义里额外加 `FULL_DEMO`。
+- **显式 120 mm 零运动指令**（speed=0、turn=0、leg=120 mm）时，`balance_step()` 的 6 路力矩与 R30 逐位一致；
+  见 §8 的 `verify_full_control.py` 对照。**R3 起默认腿长目标是 150 mm**（`NULL` 指令 / HOLD 起始），
+  与 R30 固定 120 mm 的腿长力不同（150 mm 站姿下 NULL 与 R30 相差 1.045 N·m，属预期）。
+- 有运动指令时：
+  - `x[3] = speed_fb − 0.95·speed_cmd`（与 `control.py`/`interactive.py` 的 live 配置一致；零指令时退化为 `speed_fb`）；
+  - 位置状态使用 `path − iref`，`iref` 对速度给定积分。**纯站姿（尚未运动）**走 R30：
+    `x[2] = clip(fixed_position(path−iref), ±0.45 m)`（`blend=1` 时 2.3× 斜率、trim、near_origin）。
+    **运动模式（R5）** 位置项走 live 形式：`x[2] = clip(path−iref, ±0.40 m)`，不使用 2.3×/trim/near_origin 位置项；
+    该模式在 HOLD 中第一次速度/转向命令出现时锁存，直到 CH6 回低再起控才复位。
+  - 偏航：`yaw = clip(−0.40·(yaw − yawref) − 0.115·(wz − turn_cmd), ±0.36)`，`yawref` 对转向给定积分；
+  - 腿长：`force = 重力前馈 + 850·(leg_cmd − l) + 38·(leg_rate − dl) − side·roll`；
+  - R30 的 `near_origin`/`crawl` 附加项仅在 `|speed_cmd|≤0.02` 且 `|turn_cmd|≤0.02` 时生效；
+    `trim` 学习也只在驻留时进行，避免与行驶指令互相打架；
+  - `fixed_load` 轮端补偿、`fixed_assist` 粘滑/失速助力、20 ms 力矩 ramp、左右轮上限（左 0.70 / 右 0.56 N·m）与 R30 相同。
+- 腿长目标由 `motion_cmd` 的持久 `leg_setpoint`（CH3 增量积分）产生，`cmd.leg` 按 0.07 m/s 斜坡跟随，
+  `leg_rate` 为实际斜坡速率，前馈到腿长 PD。
+- **R5 折中（实机反馈）**：`motion_used` 锁存后只隔离位置 2.3×/trim（防止被拉回旧参考）；
+  R30 的实机稳定项 `fixed_load`、`fixed_assist` 在行驶中仍生效，停车到 still 后 `near_origin`/crawl
+  也按 `path−iref` 相对参考恢复。R4 曾把这些稳定项全部关掉，实机一推就翻车，已弃用。
+
+### 4.2 运动包线（默认值，均可改 `motion_config.h`）
+
+| 参数 | 默认 | 说明 |
+|---|---:|---|
+| `MOTION_SPEED_MAX` | 3.0 m/s | 前后速度给定硬限幅（用户要求） |
+| `MOTION_SPEED_ACCEL` | 0.60 m/s² | 0→3 m/s 约 5 s；与 `interactive.py` 的 ACCEL 一致 |
+| `MOTION_TURN_MAX` | 1.00 rad/s | 静止/原地转向限幅（150 mm 包线：1.00 PASS 1.0/0.5 ms；1.10 PASS 4.5 ms；1.20 踩线 10 ms） |
+| `MOTION_TURN_MIN` | 0.45 rad/s | 3 m/s 时转向限幅；`turn_cap = clamp(1.00−0.20·|v|, 0.45, 1.00)` |
+| `MOTION_TURN_DERATE` | 0.20 rad/s per m/s | 转向随速度衰减斜率（150 mm 包线 13 个精确 cap 点全部 PASS） |
+| `MOTION_TURN_ACCEL` | 2.2 rad/s² | 转向斜坡 |
+| `MOTION_LEG_MIN/MAX` | 105 / 160 mm | 静止命令范围；几何 `solve()` 窗口 98–165 mm |
+| `MOTION_LEG_MIN_MOVING` | 120 mm | 有速度/转向指令或仍在减速时的腿长下限；腿未回 120 mm 前速度/转向目标被拦截 |
+| `MOTION_LEG_CENTER` | 150 mm | HOLD 起始/松手保持的默认常驻高度；CH6 低后回归值 |
+| `MOTION_LEG_RATE` | 0.07 m/s | `cmd.leg` 斜坡；`leg_rate` 前馈 |
+| `MOTION_LEG_STICK_RATE` | 0.07 m/s | CH3 增量速率：满杆每 1 s 改变 70 mm 的目标高度；松手即停 |
+| `MOTION_VELOCITY_WEIGHT` | 0.95 | 速度给定权重（live 控制器） |
+| `MOTION_STICK_DEADBAND` | ±60 raw | 摇杆中位死区（约 ±7% 行程） |
+| `MOTION_SPEED_REVERSE` | 1 | 用户 2026-12-16 实机确认：CH2 高值=前进、低值=后退；CH4/CH3 不反向 |
+| `FULL_HOLD_NO_AUTO_STOP` | 1 | HOLD 阶段不因 LIMIT_LEGS/LATE/TICK/单轮失速/CAN/DRIVE/IMU/TX 失能；仅保持上一拍力矩并重试 |
+| 偏航 P/D/限幅 | 0.40 / 0.115 / 0.36 | 与 R30 相同 |
+| 髋角 `solve()` 窗口 | 27.5..83.5° | R30 原为 29..82°；CAD 限位 26.743..84.138°，R2 放宽带 0.64° 余量 |
+
+> **3.0 m/s 是指令限幅**。MuJoCo 固件斜坡工况中实际速度峰值为 3.18 m/s（约 +5.9%），
+> 巡航均速 3.000 m/s；若要求实际速度绝不超过 3.0 m/s，请把 `MOTION_SPEED_MAX` 降到约 2.85。
+
+> **转向限幅按 150 mm 常驻高度重新标定**（`motion_sim_150.py`，78 工况）：静止 1.00 rad/s
+> （1.0/0.5 ms），0.5→0.90、1.0→0.80、1.5→0.70、2.0→0.60、2.5→0.50、3.0→0.45；13 个精确
+> cap 点实测全部 PASS。**150 mm 下移动转向包线比 120 mm 更小**：3.0 m/s + 0.50 rad/s 左转
+> 已 FAIL（10.5 ms），组合 0.50 左转也 FAIL（17.5 ms），所以 3.0 m/s 必须保持 0.45。
+> 原地 1.20 rad/s 是踩线 PASS（10 ms），1.30 起 FAIL；默认取 1.00 留余量。
+> 0.6 m/s² 斜坡下 3 m/s 停车距离约 **7.9 m**、约 **6.9 s**；必须预留足够场地。
+
+### 4.3 保护
+
+- **R2 起 HOLD 阶段的自动停机全部去掉**（`FULL_HOLD_NO_AUTO_STOP=1`）：R1 实机在 4.272 s 因
+  `LIMIT_LEGS`（pitch -7.6°，左膝到 -82.0°）自动失能；现在 `LIMIT_LEGS / LATE / TICK / LW_STILL /
+  RW_STILL / CAN / DRIVE / IMU / TX` 均不再 `stop()`，保持上一拍力矩并保持 HOLD，下一拍输入/几何恢复即继续。
+  遥测状态行新增 `tol=总数 tolwhy=最近原因`，只用于诊断，不会失能。
+- **仍会停止/失能的条件**：CH6 回低（`CH6`）、SBUS 失联/失控（`SBUS`）、USART1 `!`（`STOP`，锁存）、
+  IWDG 看门狗复位、手动六电机总开关。启动/ENABLING 阶段仍严格：`NO_ACK`、`ENABLE_TX`、`START_*`、
+  第一帧 TILT/SUPPORT 拒绝、`OFF_MISSING` 失能确认等逻辑未放松。
+- **HOLD 没有俯仰/横滚/路径/速度/偏航/腿长/调度自动停机**；高速行驶、受推或失稳时，
+  **CH6 回低和手动总开关是主要保护**。若希望恢复 R30 严格自动停机，把 `FULL_HOLD_NO_AUTO_STOP` 改成 0。
+- 新运动层额外的纯软件限制：速度/转向/腿长命令硬限幅与斜坡；SBUS 无效时速度/转向立即回 0；
+  CH6 回低/失联/R30 停机后速度/转向目标归零、高度目标回 150 mm；**运动腿长下限 120 mm**，
+  从 105 mm 静止姿态请求运动时，setpoint 抬到 120 mm 并等腿长到达后才放行速度/转向
+  （避免 105–116 mm 在 0.6 m/s² 加速/制动时髋关节触限）；运动中的高度上限 160 mm，`solve()` 腿长窗口 98–165 mm。
+- 看门狗：IWDG ~125 ms（RLR=999，LSI/4），仅由 500 Hz 控制任务踢；若控制任务被长时间阻塞/饿死会复位。
+  复位后 `watchdog_reset` 锁存，必须重新上电确认，不会自动使能。
+
+## 5. FreeRTOS 架构
+
+### 5.1 任务
+
+| 任务 | 优先级 | 周期/触发 | 职责 |
+|---|---:|---|---|
+| `ctrl`（ControlTask） | 5（最高） | TIM15 二值信号量，500 Hz / 2 ms | R30 状态机、IMU、CAN 轮询、平衡/运动控制、电机指令、SBUS 启停/摇杆读取、状态灯、R30 回放、看门狗 |
+| `log`（TelemetryTask） | 4 | USART1 环形缓冲有数据时唤醒 | 非阻塞发送 16 KB 环形缓冲，避免控制任务等 115200 串口 |
+| `aux`（AuxTask） | 3 | 10 ms (`vTaskDelayUntil`) | 电池 ADC 采样 + VRA→PE13 亮度更新（或 LED 自检模式） |
+| `led`（LedTask） | 2 | 200 ms (`vTaskDelayUntil`) | PE09 电量条刷新（带滞回，内容变化才发帧） |
+| `IDLE` | 0 | 空闲 | FreeRTOS 空闲任务 |
+
+- 控制任务由 **TIM15 更新中断**释放，不靠 SysTick 轮询；DWT 间隔检测 >3 ms 的漏节拍并触发 R30 `LATE`；
+  R30 的 `TICK`（连续 3 次同一个 HAL tick）与 `HAL_GetTick()-now≥2 ms` 检查保留。
+- 遥测：`log_write()` 只做内存拷贝 + 唤醒日志任务；控制任务不等 UART。R30/T30 停机回放也走同一环形缓冲，
+  按剩余空间节流，不阻塞控制。
+- 任务栈/堆：FreeRTOS heap 32 KB（`heap_4.c`），位于 AXI SRAM（`full.sct` 把全部 RW/ZI 放到 `0x24000000`）；
+  控制任务栈 4 KB、遥测 1 KB、aux 2 KB、led 2 KB。
+
+### 5.2 定时器 / DMA 分配
+
+| 资源 | 用途 |
+|---|---|
+| TIM1_CH1 (PE09) + DMA1_Stream3 | 电量灯带 800 kHz PWM+DMA |
+| TIM2_CH1 (PA00) / TIM2_CH3 (PA02) + DMA1_Stream4/5 | 状态/氛围灯带 |
+| TIM6 | PE13 大功率 LED 的 25 kHz 软件 PWM 时基（250 Hz × 100 步） |
+| TIM12_CH2 (PB15) | 蜂鸣器 |
+| TIM7 | HAL 1 ms tick（FreeRTOS 占用 SysTick） |
+| TIM15 | 500 Hz 控制节拍（仅更新中断，无引脚） |
+| SysTick | FreeRTOS 1 kHz tick（`configTICK_RATE_HZ=1000`） |
+| DMA1_Stream1 | UART5_RX (SBUS) |
+| DMA1_Stream2 | ADC1 循环 DMA（电池）；**不使能 NVIC**，Battery_Update 轮询，避免高频 DMA 中断干扰 500 Hz 控制 |
+| FDCAN1/2 | 轮询收发（与 R30 相同，不启用中断） |
+
+中断优先级（数值越小越高）：FDCAN 0（仅 NVIC 使能、IE=0，实际不触发）；TIM7=1（HAL tick，不调 RTOS API）；
+UART5/DMA1 Stream1/3/4/5=5；USART1/TIM6_DAC/TIM15=6；SysTick/PendSV=15。
+只有 TIM15 在 ISR 中调用 `xSemaphoreGiveFromISR()`，优先级 6 ≥ `configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY=5`。
+
+## 6. 启动流程与灯色
+
+1. 上电 → HSE 480 MHz、PC15 拉高（对外 5V）、PC13/14 拉低、PE13 立即拉低（大功率 LED 默认灭）。
+2. 初始化 DMA/USART1/UART5/ADC1/TIM1/2/6/12/FDCAN1/2；TIM6 软件 PWM 已运行。
+3. 等 100 ms 让 5V 与灯带稳定；三路灯带初始化；PA00/PA02 先蓝；PE09 做逐颗自检动画（约 1 s）。
+4. 启动 SBUS；IMU 初始化 + 100 样本静止校准（约 0.2 s）；期间 PA00/PA02 黄灯，串口 `FULL CAL ...`。
+5. 校准完成 → 蜂鸣器三声上行短哔；`motor_init()`；启动 IWDG；创建任务并启动调度器。
+6. 主循环进入 `MONITOR`：CH6 低位且遥控在线、驱动配置齐全 → `READY`（蓝灯）。
+
+灯色（PA00/PA02，两条同色）：
+
+| 颜色 | 状态 |
+|---|---|
+| 黄 | 校准/等待/未就绪（`MONITOR` 的 `CHECK_DRIVES`/`NO_RC`/`SWITCH_LOW` 等） |
+| 蓝 | `READY`（或上电初始氛围蓝） |
+| 绿 | `HOLD`（平衡/运动） |
+| 红 | `TRIPPED`、首帧拒绝、故障 |
+
+电量灯带（PE09）独立显示电压/电量：绿 ≥60%、黄 30–59%、橙 15–29%、红 <15%，≤10% 闪烁；未接电池全灭。
+状态灯变化会连发 3 帧（间隔 4 ms），减少单帧误码；电量灯也采用 3 帧 + 内容变化才发送。
+
+## 7. 串口遥测
+
+USART1 115200 8N1。启动后会看到：
+
+```text
+FULL_FUNCTION_DEMO | R30 balance + motion | FreeRTOS | CH6 arm | DMA 2400xxxx
+FULL: hold still ~0.2 s for 100-sample IMU cal. CH6 LOW=ready, HIGH=run, LOW=stop.
+FULL MOTION: CH2 speed +-3.0 m/s, CH4 turn 1.00->0.45 rad/s, CH3 incremental leg 150 default (105..160; moving 120..160), CH9 VRA LED.
+FULL CAL OK stable=100 bias mrad/s=...
+```
+
+运行时每 100 ms 输出一行 `FULL ...` 状态（R30 格式，`FIXED` 改为 `FULL`），
+每秒输出一次：
+
+```text
+[BAT] 24.378 V | 4.063 V/cell | SoC 86% | ADC 44012 | OK
+[ERR] LED frame errors: BAT 0 | AMB1 0 | AMB2 0 | log_drop 0
+[RC] VRA CH9 raw=1234 duty=56% online=1 frames=1234
+[RC] CH1..CH10: 992 1811 992 992 992 1792 192 992 1300 992
+[MOT] cmd v=0 mm/s w=0 mrad/s leg=150 mm | tgt v=0 w=0 leg=150 | iref=0 mm yawref=0 mrad
+```
+
+停机且六台失能确认后自动回放最近 10 s（`R30,...`，40 ms 快照）和最近 120 s（`T30,...`，200 ms 摘要）；
+格式与 R30 完全兼容，可直接用：
+
+```powershell
+.\04-工具\wheel_sim\.venv\Scripts\python.exe 04-工具/stand_test/fixed_capture.py --port COM18
+```
+
+`[MOT]` 中 `cmd` 是实际送进平衡器的斜坡后指令，`tgt` 是目标（`leg` 为 CH3 增量积分后的持久高度），`iref/yawref` 是积分参考。
+调试运动方向/限幅时先看这三行。回放不包含运动指令字段（仍为 R30 字段集）。
+
+## 8. 编译、烧写与验证
+
+### 8.1 编译
+
+```powershell
+.\04-工具\build.ps1 Full_Function_Demo -Rebuild
+```
+
+编译前关闭 Keil 图形界面。产物：
+`03-固件工程\Full_Function_Demo\MDK-ARM\Full_Function_Demo\Full_Function_Demo.hex`
+（最新归档：[`R5_Build/Full_Function_Demo/Full_Function_Demo.hex`](R5_Build/Full_Function_Demo/Full_Function_Demo.hex)；
+R4/R3 [`R4_Build/`](R4_Build/Full_Function_Demo/Full_Function_Demo.hex) / [`R3_Build/`](R3_Build/Full_Function_Demo/Full_Function_Demo.hex)、R2/R1 保留对比）
+
+> 工程沿用本工作区的共享 HAL/CMSIS 引用方式：`MDK-ARM/Full_Function_Demo.uvprojx` 的 HAL 源/头路径指向
+> `../../battery-ws2812-demo/Drivers` 与 `../../CAN_Motor_Test/Drivers`；FreeRTOS 源码已复制在本工程
+> `Middlewares/` 下。移动工程时请保留 `03-固件工程` 目录结构，或把这两个 Drivers 目录一起迁移并改
+> `uvprojx` 的源文件/包含路径。
+
+**R5 HEX：189,989 字节**，SHA-256 `057af51ca877c7a0b31af1dd129ae61aec17ca007e9c470600ef625091c277c8`。
+（R4：190,275 字节，`d66bad8f…dfe47e`；R3：189,735 字节，`bc708b0c…d90004`；R2：189,510 字节，`2b89020b…f728af`；R1：188,843 字节，`8b819418…e4bf93`。）
+
+### 8.2 当前验证结果（R5，2026-12-18）
+
+| 项目 | 结果 |
+|---|---|
+| Keil 全量编译 | **0 Error(s), 0 Warning(s)**；Code 64,836 B + RO 2,644 B + RW 452 B + ZI 89,948 B；HEX 189,989 B；AXF/HEX 见 `MDK-ARM/Full_Function_Demo/`，R5 归档见 `R5_Build/` |
+| R30 零指令控制律对照 | **通过（显式 120 mm 指令）**：48 组随机运行态 + 8 组新高度（145–153 mm）+ 8 组首帧 + 10×7 s 闭环，raw 力矩/内部字段最大差 **0.000e+00**；运动指令闭式预测误差 ≤4e-8 N·m。**NULL/默认腿长=150** 与显式 150 逐位一致；150 站姿下 NULL vs R30(120) 差 **1.045 N·m**（预期，R30 固定 120 目标）。**R5** 验证：纯站姿 `motion_used=0` 时 R30/FULL 的 near_origin/trim/assist 一致；运动 `motion_used=1` 时 `x[2]=clip(path−iref,0.40)`、trim=0，但 **fixed_load（+0.08978 N·m 平移）、fixed_assist（±0.03 N·m）仍生效**；停车到 still 后 near_origin 按 path−iref 恢复（近参考=1.0、远=0）。见 [`verify_full_control_results.md`](../../04-工具/stand_test/verify_full_control_results.md) |
+| 状态机 + 运动指令主机回归 | **26/26 通过**（`motion_mode_isolation` 已按 R5 更新）：legacy120 strict FULL vs R30 61 场景/26,068 tick、legacy120 tolerant vs R30 47 正常场景/18,030 tick，最大力矩差均 0 N·m；默认 150 增量 CH3、150 stance + solve 98..165、turn cap 表、HOLD 容错、CH6/SBUS/`!`、启动严格仍通过；`motion_used` 在 speed/turn cmd>0.02 锁存、松杆后保持、CH6 回低再起控清 0；R5 验证行驶中 fixed_assist（|assist| max 0.333）与 fixed_load（0.12/0.09 到限）活跃、停车 still 后 near_origin 相对参考恢复、trim 仍 0、x[2] 仍 direct .40。见 [`verify_full_state.py`](../../04-工具/stand_test/verify_full_state.py) |
+| 运动映射/斜坡单测 | **通过**：CH2 高值=前进、增量 CH3（150 起始、0.1 s 全杆→157、松手保持、下压、CH6 low 回 150）、静态 105/160、运动 120 下限与互锁、速度相关 1.00→0.45 转向、非法值/离线分支。见 [`verify_motion_cmd.py`](../../04-工具/stand_test/verify_motion_cmd.py) |
+| MuJoCo 运动包线仿真 | **150 mm 新包线：78 工况，52 PASS / 26 FAIL**（§8.2.3）；**120 mm 旧包线：112 工况，61 PASS / 51 FAIL**（§8.2.1，历史参考）。失败为故意越界工况。报告：[`motion_sim_150_results.md`](../../04-工具/stand_test/motion_sim_150_results.md)、[`motion_sim_results.md`](../../04-工具/stand_test/motion_sim_results.md) |
+| 实机 | R1 首测见 §8.2.2；R3/R4 实机反馈见 §8.2.4；**R5 尚未实车**；按 §8.3 逐项确认 |
+
+> 主机测试用 stub 替代了真实 IMU/SBUS 解析/FreeRTOS 调度/HAL/电机，不能替代实机；仿真也不能替代实机。
+
+#### 8.2.1 旧版 120 mm 基线 MuJoCo 包线（R2 及以前，历史参考）
+
+> R3 的默认常驻高度已改为 **150 mm**，转向 cap、腿长范围和低速包线均以 **§8.2.3** 为准；
+> 本节保留 120 mm 数据用于说明 105–116 mm 触限、1.5 rad/s 失效等物理结论。R2 当时的旧 cap 为
+> `clamp(0.80−0.12·|v|, 0.45, 0.80)`，现已不再使用。
+
+- **直行 3.0 m/s**：PASS。固件线性斜坡工况巡航均速 3.000 m/s，实际峰值 **3.176 m/s**（+5.9%），
+  峰值俯仰 8.25°、髋 1.08 N·m、轮 0.152 N·m、轮速峰值 447 rpm；target 阶跃 0 后命令 5 s 斜坡，
+  实际停车距离 **7.89 m**、|v|≤0.05 用时 6.89 s、t+5.57 s 回弹 0.177 m/s、10 s 尾速 0.0005 m/s。
+  3.4 m/s 参考工况 PASS（峰值 3.45 m/s、停车 10.04 m）。
+- **转向**：3.0 m/s 时最大双向 PASS 0.55 rad/s（0.60 起单轮低载 >10 ms 判 FAIL）；
+  各速度实测最大安全转向：0.5→1.20、0.8→1.00、1.0→1.00、1.5→0.80、2.0→0.75、2.5→0.60、3.0→0.55、3.4→0.46。
+  R2 曾采用 `clamp(0.80−0.12·|v|, 0.45, 0.80)`（3.0→0.45、2.5→0.50、2.0→0.56、1.5→0.62、
+  1.0→0.68、0.8→0.704、0.5→0.74）；R3 在 150 mm 下重新标定为 `clamp(1.00−0.20·|v|, 0.45, 1.00)`。
+  **1.5 rad/s 不可用**：0.5 m/s 即 FAIL（107 ms 低载）；3.0 m/s 低载 954–962 ms、腿长瞬态 18 mm；
+  3.4 m/s + 1.5 rad/s 在 1.13 s 硬失效（关节触限 + 腿长超行程）；145 mm + 1.5 rad/s 也在 3.0 m/s 硬失效。
+- **腿长**（120 mm 基线）：静止 120→105→145→120 PASS（腿长误差 ≤0.07 mm）；3.0 m/s 巡航中同样扫腿 PASS；
+  固定腿长 0→3→0 时 **105–116 mm 全部关节触限 FAIL**，117 mm 仅 0.06° 余量、118 mm 0.57°、120 mm 1.57°；
+  105 mm 即使 0→0.35→0、0→1.0→0 或巡航后刹车也触限。R2 因此采用“静止 105–145、运动 120–145，
+  腿未回 120 先拦截速度/转向”（R3 上限已扩到 160、静止 150 默认）；仿真对 5 组互锁工况（105→120 再加速/转向/组合、巡航钳 120）全部 PASS，
+  最小髋余量 1.57°、0 触限、0 低载。
+- **组合**：3.0 m/s + 0.50 rad/s + 腿长 120→145→105→120 双向 PASS（unloaded 2.5/0 ms，最小余量 1.51°）；
+  0.55 起 FAIL（unloaded 64 ms）。145 mm + 0.50 rad/s 在 3.0 m/s 下 unloaded 9.0 ms（刚好 <10，偏临界）；
+  固件 3.0 m/s 限 0.45 rad/s 留有额外余量。
+- **结论（120 mm 历史）**：3.0 m/s 直行、3.0 m/s 下 ≤0.45 rad/s 转向、运动时 120–145 mm 腿长、静止 105–145 mm 在 120 基线仿真包线内可行；
+  R3 的 150 mm 包线见 §8.2.3。实车摩擦、质心、回差、IMU 与驱动延迟不同，仍需低速逐级验证。
+
+#### 8.2.2 R1 实机首测记录与 R2 修正（2026-12-16）
+
+- 用户实机反馈：**只有 CH2 前后方向反了**（摇杆功能分配本身正确；CH2 高值=前进），其余轴正常。
+- COM18 实时遥测记录到 R1 的停机原因：
+  ```
+  FULL TRIPPED LIMIT_LEGS ms=4272 off=3F/3F tries=1 ch6=1792 imu=0 can=0
+  PR10=-76,2 L10=1163,1190 q10=627,-820,606,-817 W100=422,481
+  path=348 spd=285 yaw=11 peakPR10=90,7 ... hipPk=1594 wheelPk=541
+  ```
+  即运行到 4.272 s 时 pitch -7.6°、左膝 `-82.0°` 正好撞到旧 `solve()` 的 -82° 上限，触发
+  `LIMIT_LEGS` 并失能六台；峰值俯仰约 9.0°，峰值髋 1.594 N·m、轮 0.541 N·m。
+- **R2 修改**：① `MOTION_SPEED_REVERSE=1`；② `solve()` 髋角窗口 29..82° → **27.5..83.5°**；
+  ③ `FULL_HOLD_NO_AUTO_STOP=1`：HOLD 中 `LIMIT_LEGS/LATE/TICK/LW_STILL/RW_STILL/CAN/DRIVE/IMU/TX`
+  不再失能，保持上一拍力矩并重试，恢复后继续；遥测增加 `tol/tolwhy`；④ 容忍的 IMU 故障恢复后清
+  `imu_diag.fault`，避免遥测残留 `imu=5`。
+- R2 当时主机回归 **24/24** 通过（含容错用例）；R2 未单独实车，随后用户提出 150 mm/增量腿长/偏航提速，
+  已由 R3 取代（见 §8.2.3）。本段保留为首测记录。
+
+#### 8.2.3 R3 的 150 mm 常驻高度包线（2026-12-18）
+
+工具 [`motion_sim_150.py`](../../04-工具/stand_test/motion_sim_150.py)，报告
+[`motion_sim_150_results.md`](../../04-工具/stand_test/motion_sim_150_results.md)，数据
+[`results/motion_sim_150/`](../../04-工具/stand_test/results/motion_sim_150/)；**78 工况，52 PASS / 26 FAIL**，
+判据与旧 112 工况相同；120 mm 对照与旧结果逐项一致。
+
+- **150 mm 直行 0→3.0→0（0.6 斜坡）PASS**：与 120 mm 相比髋余量从 1.57° 提升到 **15.56°**，
+  倾角 8.25°→7.48°，停车 7.903 m（+1.2 cm），峰值 3.181 m/s；正反向对称。
+  **160 mm 直行/制动也 PASS**（倾角 7.29°、髋余量 16.26°、停车 7.907 m）。
+- **原地转向（v=0，150 mm）**：1.00 rad/s 双向 PASS（低载 1.0/0.5 ms）、**1.10 双向 PASS（4.5/4.5 ms）**、
+  1.20 双向踩线（10.0/10.0 ms）、1.30 起 FAIL（15.5 ms）；2.00 低载 268 ms。
+- **150 mm 各速度最大安全转向**：0.5→1.00、1.0→0.90、1.5→0.70、2.0→0.65、2.5→0.55、3.0→**0.45**（双向）；
+  1.0 时 1.00 FAIL(15.5 ms)、1.5 时 0.80 FAIL(11.0 ms)、2.0 时 0.70 FAIL(12.5 ms)、2.5 时 0.60 FAIL(13.5 ms)、
+  3.0 时 0.50 左转 FAIL(10.5 ms)/右转 PASS(0.5 ms)。**150 mm 的移动转向包线比 120 mm 更小**（上节 120 上限更高）。
+- **最终 cap**：`clamp(1.00 − 0.20·|v|, 0.45, 1.00)` → 0→1.00、0.5→0.90、1.0→0.80、1.5→0.70、2.0→0.60、
+  2.5→0.50、3.0→0.45；**13 个精确 cap 点全部实测 PASS**（含右转与中间速度）；比旧 cap 在 0–2.0 m/s 快
+  7–25%（静止 +25%），2.5/3.0 不变。
+- **腿长调整**：静止和 3.0 m/s 巡航中 **150→160→120→150**（0.07 m/s 斜坡）均 PASS，腿长保持误差 ≤0.09 mm、
+  瞬态 ≤2.32 mm、低载 0；150→120 后再 0→3→0 或巡航降到 120 再制动 PASS（余量 1.57°），**120 mm 继续作为运动下限**。
+- **组合**：3.0 m/s + 0.45 rad/s + 150→160→120→150 双向 PASS（低载 1.5/0.0 ms）；**0.50 左转 FAIL(17.5 ms)**
+  /右转 PASS(2.5 ms)，所以 3.0 m/s 时保持 0.45。
+- **150 mm 的主要风险**：3.0 m/s 下更早进入单轮低载；4 个 145 mm 时仍可通过的点在 150 mm 已 FAIL；
+  不要把 150 mm 当成“可以更快转”的腿长。若想更快原地转，需接受 1.10 rad/s（实测 4.5 ms）或用分段查表，默认取 1.00。
+
+#### 8.2.4 R3/R4 实机反馈与 R5 折中（2026-12-18）
+
+- **用户反馈**：R3 推杆往前走一小段后，控制器像把机器人拉回原点；行走时稳定性很差、经常翻车。
+- **根因（代码审查；这次未取到 COM18 日志，板子无输出）**：MuJoCo 150 mm 包线使用的是 `interactive.py`
+  live 控制器（`x[2]=clip(path−iref,0.40)`，无 R30 站姿专用项），而固件在行驶时仍叠加了 R30 的：
+  1. `fixed_position` 的 **2.3× 位置斜率**（`blend=1`）和学到的 **trim**（可达 ±0.15 m）——位置回路
+     过强/目标偏移，会把车向 `iref−trim` 拉，短推/减速后最明显；
+  2. `fixed_load` 轮端负载补偿；
+  3. `fixed_assist` 左轮偏置/双轮粘滑/单轮失速助力/轮端阻尼；
+  4. `near_origin`/`crawl` 站姿修正（此前仅在速度/转向指令 <0.02 时关闭，松杆减速末段仍可能重新介入）。
+- **R4 修改（已弃用）**：`Balance.motion_used` 在 HOLD 中首次 speed_cmd/turn_cmd>0.02 时锁存；
+  此后整个 HOLD 使用 live 运动控制：`x[2]=clip(path−iref,0.40)`；并把 `near_origin`/crawl、`fixed_load`、
+  `fixed_assist`、trim **全部关闭**。主机回归 26/26、`verify_full_control` 通过，但**实机一推杆就翻车、
+  无法移动**：R30 的实机平衡依赖 `fixed_load`/`fixed_assist`/`near_origin`（R17–R30 为真机加的），
+  全部去掉后理想仿真通过 ≠ 真机稳定。
+- **R5 修改（当前）**：保留 `motion_used` 位置隔离（`x[2]=clip(path−iref,0.40)`、`trim=0`，不再有 2.3×/
+  trim 回拉），但**恢复** `fixed_load`（始终叠加）、`fixed_assist`（始终生效）、still 时 `near_origin`/crawl
+  （按 path−iref 相对参考）。即“R3 的实机稳定项 + 只去掉位置回拉”。
+  纯零指令/仅 CH3 变高仍走 R30 站姿逻辑；显式 120 零指令 R30 parity 0 N·m。主机 **26/26**、
+  `verify_full_control` 通过；**R5 未实车**，这是针对“R4 一推就翻”的最小回退改进。
+- **如果 R5 仍翻**：说明差异不只是位置环。下一步应做真正的**开源参数移植/对比**（见下）或把
+  150 mm 常驻先降到 120–130 mm 验证移动；届时请提供 `[MOT]` 和 `FULL HOLD ... PR10/path/spd/iref`
+  日志（翻车前的几秒）。
+
+**R3/R4/R5 与开源固件（`01-参考项目/.../DM-balance机加工版本/User`）的主要差异**：
+
+| 项目 | 当前 Full demo | 开源 DM-balance 固件 |
+|---|---|---|
+| 基础 | R30 自研实机平衡补丁（R17–R30：fixed_load/fixed_assist/trim/near_origin/2.3×位置） | 无这些补丁；纯 LQR+VMC+roll/turn/TP PID |
+| LQR 系数 | `gains.h`（来自 wheel_sim cubic） | `Poly_Coefficient`（另一组数值，例如 K11 首项 −213.7 vs 我们 −73.8） |
+| 速度权重 | **0.95**（来自 interactive.py live） | **0.4**（`0.4*v_set − v_filter`） |
+| 偏航 | Kp 0.40 / Kd 0.115 / 限幅 **0.36**，另加 turn_cmd 前馈；指令上限 1.00→0.45 rad/s | Kp **2.5** / Kd **0.3** / 限幅 **1.0**；yaw 角度目标积分 |
+| 横滚 | 275·roll + 5.5·wx，限幅 15 | Kp 140 / Kd 10，限幅 100（力） |
+| 防劈叉 | hp 同步 12 / 0.48 | TP PID Kp 30 / Kd 1，限幅 2 |
+| 轮端力矩 | 左 0.70/0.56、右 0.56 N·m | LQR 轮端 ±2.0 N·m，转向 ±1.0 N·m |
+| 腿长 | 默认 150 mm，105–160（solve 98–165）；R30 几何 u=.09,v=.16,e=.0475 | `leg_set` 默认约 0.08 m、范围 0.072–0.21；连杆几何 l1=.0833,l2=.16,l5=.088 不同 |
+| 驱动/控制 | 2 ms 任务、速度斜坡、增量高度、位置 iref、R30 补偿 | 3 ms 任务、直接 v_set/x_set 积分、增量高度、roll/TP/yaw PID、跳跃/自起 |
+
+结论：**结构同源（VMC + 腿长调度 LQR + 位置/速度/偏航/腿长），但增益、限幅、补偿与高度基准差别很大**；
+R3/R4 不是开源控制器的等价移植。R5 先验证“恢复实机稳定项 + 去掉位置回拉”是否足够；若不够，下一步按表把
+速度权重、yaw/roll/TP 增益、轮端限幅向开源参数靠拢（或先回 120 mm 调通），而不是继续在 150 mm 上叠补丁。
+
+### 8.3 首次上车检查（按顺序）
+
+1. **断电/架空**：先断开六电机总开关，CH6 低位；烧录 HEX 并校验；机器人放在防跌架或可滚动支撑上。
+2. **只上主控电**：确认串口 `FULL_FUNCTION_DEMO` 横幅、`FULL CAL OK`；PA00/PA02 黄→蓝；PE09 电量条正常；
+   蜂鸣器三声；`[BAT]` 电压与万用表一致；`[RC] CH1..CH10` 随摇杆变化。
+3. **确认通道/方向**：CH2 前后（**高值/向上=前进，`tgt v` 为正**）、CH4 左右、CH3 增量高度、CH6 高低、CH9 VRA；
+   若反向先改 `motion_config.h` 的 REVERSE 宏，不急着起控。检查 VRA 调光：最小灭/最大亮/拔接收机 100 ms 内灭。
+4. **合六电机动力**：保持 CH6 低位/机器人静止；确认 `READY`、`OC10` 约 120 mm 起步（HOLD 后目标 **150 mm**）、`P/R` 接近 0。
+5. **首次起控**：拨高 CH6 → `HOLD` 绿灯。**摇杆必须回中**，先不推杆，观察 5–10 s；
+   此时腿长目标应从 120 → **150 mm** 并保持；若出现大摆/快速前后运动，立即 CH6 回低或断总开关。
+   确认 CH6 回低能 `TRIPPED`、六台失能确认、回低后回 `READY`。
+6. **增量腿长**：在安全支撑下、**摇杆中位/静止**时，CH3 向上推约 0.1 s 再松手，`[MOT] tgt leg` 应从 150
+   增加约 7 mm 并**保持在 157 mm**（回中不弹回）；向下推同理减小并保持。再试全高/全低到 160/105 mm（静止）。
+   然后在静止 105 mm 时轻推 CH2/CH4：应看到 `leg_setpoint` 先抬到 120 mm、腿长到达 120 mm 后才放行运动和转向（联锁）。
+7. **低速直行**：CH2 轻推，目标 `[MOT] tgt v` 控制在 0.3–0.8 m/s，确认前进方向（**CH2 向上/高值=前进**，R2 已反向）和
+   速度/位移方向；回中后应减速到 0 并保持位置。确认 CH6 回低/`!`/断总开关都能停。
+8. **低速转向**：CH4 轻推，确认左/右方向与 `[MOT] w` 符号（静止满舵 **1.00 rad/s**）；回中后 `yawref` 保持，
+   机器人应尽量保持新航向。1.0 m/s 限 0.80、1.5 m/s 限 0.70、3 m/s 限 0.45 rad/s。
+9. **逐步提速**：在开阔/防护场地逐步把 `tgt v` 提到 1.0→2.0→3.0 m/s；每次只改一个变量
+   （先直行、再转向、再变腿长）。关注串口峰值俯仰、轮端力矩、`tol/tolwhy`（`LEGS` 表示髋角暂时出窗、
+   已保持上一拍力矩）和实际姿态。
+   若 3 m/s 或大转向出现甩尾/单轮离地/剧烈俯仰，降低 `MOTION_SPEED_MAX` / `MOTION_TURN_MAX` 后复测。
+   **150 mm 下 3.0 m/s 的转向余量只有 0.45 rad/s**（0.50 左转仿真已 FAIL），不要超。
+   **R5 起第一次推杆后**：只把位置项切到 `clip(path−iref,0.40)` 且 trim=0（去掉 2.3×/trim 回拉）；
+   R30 的 `fixed_load`/`fixed_assist` 仍工作，松杆到 still 后 near_origin/crawl 恢复。松杆后应停在新 `iref`
+   附近（不是原点）。若仍翻车/回拉，发 `[MOT]` + `FULL HOLD ... PR10/path/spd/iref` 日志。
+10. **异常预案**：任何时候优先 CH6 回低或断六电机总开关；`!` 为锁存急停，需复位；看门狗复位后不会自动使能。
+
+> 注意：R2 起的 HOLD 中没有自动停机（包括 LIMIT_LEGS/调度/反馈故障）；只有 CH6 回低、SBUS 失联、`!`、
+> 看门狗和手动总开关会停。3 m/s 时更要预留足够空间和防护；若出现失稳，立即 CH6 回低或断总开关。
+
+## 9. 可调参数与文件
+
+| 文件 | 内容 |
+|---|---|
+| `User/motion_config.h` | 通道号、方向、死区、速度/转向/腿长限幅与斜坡、速度权重、偏航参数 |
+| `Core/Inc/demo_config.h` | 灯带数量/亮度/方向、电池参数、VRA 通道、LED 最大亮度、蜂鸣器开关 |
+| `Core/Inc/FreeRTOSConfig.h` | tick、堆、优先级、中断优先级边界、port 映射 |
+| `MDK-ARM/full.sct` | 链接脚本：全部 RW/ZI 放 AXI SRAM |
+| `User/stand.c` | R30 状态机 + 运动/遥测/日志接入 |
+| `User/balance.c` / `fixed_motion.h` | LQR/VMC + 运动指令扩展（`FULL_DEMO`） |
+| `User/motion_cmd.c` | SBUS 摇杆→`MotionCmd` 映射与斜坡 |
+| `User/app_tasks.c` / `log.c` | FreeRTOS 任务与环形遥测 |
+| `Core/Src/{hal_timebase_tim.c,ctrl_tick.c,stm32h7xx_it.c}` | TIM7 HAL 时基、TIM15 500 Hz 节拍、中断向量 |
+| `App/`、`Bsp/` | 电池、WS2812、LED 驱动、VRA、蜂鸣器、SBUS（来自前序 demo） |
+
+## 10. 已知边界 / 未实现
+
+- **实机状态**：R1 已做过一次实车首测（2026-12-16）：用户确认摇杆功能分配正确、仅 CH2 前后方向反了；
+  4.272 s 时因 `LIMIT_LEGS`（pitch -7.6°，左膝 -82.0°）自动停机。R2 已反向 CH2、放宽髋角窗口并去掉
+  HOLD 自动停机；R3 又按用户要求改为 150 mm 常驻高度、CH3 增量式、偏航提速（1.00→0.45 rad/s）。
+  用户实测 R3：推杆一小段后被拉回、行走不稳/翻车；R4 去掉全部 R30 稳定项后**一推就翻车、无法移动**；
+  R5 恢复 fixed_load/fixed_assist/still near_origin，只保留位置 2.3×/trim 隔离（§8.2.4），**R5 尚未实车**；
+  150 mm 下的实车平衡、腿长跟踪与 3 m/s 包线仍需确认。
+- 没有跳跃、自起/倒地恢复、横滚/俯仰姿态给定（CH1/CH5/CH7/CH8/CH10 未用）、地形/打滑/触地检测、避障。
+- **R2 起的 HOLD 没有自动停机**：LIMIT_LEGS/LATE/TICK/单轮失速/CAN/DRIVE/IMU/TX 只保持上一拍力矩并重试，
+  不会失能；只有 CH6 回低、SBUS 失联、`!`、看门狗和手动总开关保护。若需严格 R30 行为，设
+  `FULL_HOLD_NO_AUTO_STOP=0` 重新编译。
+- **R5 位置/稳定项折中**：第一次速度/转向指令后，本 HOLD 内位置项固定用 `clip(path−iref,0.40)` 且
+  trim=0（避免 2.3×/trim 拉回）；但 R30 实机稳定项 `fixed_load`、`fixed_assist` 始终生效，
+  停车到 still 后 `near_origin`/crawl 也恢复。R4 曾把这些稳定项全部关闭，实机一推就翻；R5 不重现该做法。
+  **仅 CH3 调高不锁存运动模式**（仍按 R30 站姿逻辑）。
+- 3 m/s 是命令限幅；实际速度受电池电压、轮地摩擦、负载、电机/驱动器能力影响，可能滞后或超调；`b->speed` 为轮速里程估计，打滑时会偏差。
+  仿真固件斜坡下峰值 3.18 m/s、停车 7.9 m；若实际必须 ≤3.0 m/s，请把 `MOTION_SPEED_MAX` 设到约 2.85。
+- 转向限幅按 150 mm 包线重新标定：静止/原地 1.00 rad/s、3.0 m/s 0.45 rad/s；1.10 原地也 PASS（4.5 ms）但
+  统一线性 cap 在 1.5 m/s 会超限；150 mm 下移动转向包线**比 120 mm 更小**（3.0 m/s 的 0.50 左转已 FAIL）。
+  原 live 界面 1.5 rad/s 仍不可用（0.5 m/s 就 FAIL 107 ms；3.4 m/s 或 145 mm 下硬失效）。
+- 腿长 105 mm 只适合静止展示；任何运动/减速前必须先回 120 mm（固件互锁）。R3 上限 160 mm：160 mm 直行/制动
+  PASS，但 160 mm 下的高转向未做全矩阵；150 mm + 3.0 m/s 只允许 ≤0.45 rad/s 转向，组合 0.50 左转 FAIL 17.5 ms。
+  150→160→120→150 的静止/巡航腿长调整 PASS。
+- R30 的补偿参数（左轮偏置、粘滑助力、`comp/trim`、LQR）是在 **120 mm** 定腿长实机上调的；R3 把常驻高度
+  改到 150 mm 后，控制律数值上仍一致（显式 120 对照 0 N·m），但 150 mm 下的实车效果、105/160 mm 与高速
+  下的实际效应需重新确认。150 mm 仿真显示髋余量从 1.57° 增至 15.56°、倾角 8.25°→7.48°，是积极信号。
+- 电池 SoC 是 OCV 估算，带载会跌落；仅作指示，不是精确电量计。
+- 灯带 3.3V 数据驱动 5V WS2812 仍处于临界；偶发闪优先查电平/地线（见 battery demo README）。
+
+## 11. 相关文档
+
+- R30 基线与实机记录：[Fixed_Balance/README.md](../Fixed_Balance/README.md)、[docs/实机记录/R30-起点附近微动.md](../../docs/实机记录/R30-起点附近微动.md)
+- 电池/灯带/SBUS/LED/蜂鸣器：[battery-ws2812-demo/README.md](../battery-ws2812-demo/README.md)
+- SBUS 通道测试：[SBUS_RC_Test/README.md](../SBUS_RC_Test/README.md)
+- 仿真：[docs/轮腿三维接触仿真.md](../../docs/轮腿三维接触仿真.md)、[docs/实时三维仿真.md](../../docs/实时三维仿真.md)
+- 本次运动包线仿真：150 mm [motion_sim_150_results.md](../../04-工具/stand_test/motion_sim_150_results.md)（[原始数据](../../04-工具/stand_test/results/motion_sim_150/)）；历史 120 mm [motion_sim_results.md](../../04-工具/stand_test/motion_sim_results.md)（[原始数据](../../04-工具/stand_test/results/motion_sim/)）
+- 硬件速查：[docs/硬件速查.md](../../docs/硬件速查.md)

@@ -1,0 +1,8 @@
+mujoco-core==4.1.0
+numpy==2.4.3
+matplotlib==3.10.9
+PyQt5==5.15.11
+PyOpenGL==4.0.0
+glfw==2.11.1
+absl-py==2.5.1
+etils==1.15.0

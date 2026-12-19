@@ -9,7 +9,7 @@
 |---|---|---|
 | `01-参考项目/` | 达妙开源轮足 `wheel-legged-master`：固件、仿真、结构、BOM | 找算法、找结构件、对照实现 |
 | `02-硬件资料/` | 主控板 + 9 个型号电机的说明书、图纸、3D、官方例程 | 查引脚、协议、尺寸、接线 |
-| `03-固件工程/` | 自己写的三个固件工程（CAN 测试 / 灯带电量 / SBUS 遥控） | 改代码、编译、烧写 |
+| `03-固件工程/` | CAN 测试 / 灯带电量 / SBUS 遥控 / 原地站立 | 改代码、编译、烧写 |
 | `04-工具/` | 编译 / 烧写 / 清理 / PDF 索引脚本 | 日常操作 |
 | `docs/` | 索引、速查表、进度、整理记录 | 找东西、交接 |
 | `99-临时文件/` | 一次性截图和草稿 | 可随时清空 |
@@ -21,10 +21,12 @@
 | 阶段 | 内容 | 状态 |
 |---|---|---|
 | 硬件资料收集 | 主控板 + 电机 + 开源参考项目 | ✅ 已完成 |
-| CAN 接线与使能验证 | `03-固件工程/CAN_Motor_Test` | ✅ 固件已编译好，**待实机验证** |
-| 电源 / 灯带 / 电量显示 | `03-固件工程/battery-ws2812-demo` | ✅ 已实机跑过，5V 轨有疑似短路待查 |
-| SBUS 十通道遥控 | `03-固件工程/SBUS_RC_Test` | ✅ 固件已编译好，**待实机验证** |
-| 整车平衡固件 | 参考 DM-balance 移植 | ⬜ 未开始 |
+| CAN 接线与使能验证 | `03-固件工程/CAN_Motor_Test` | 已验证 6 个电机使能 |
+| 电源 / 灯带 / 电量显示 | `03-固件工程/battery-ws2812-demo` | 已实机跑过，5V 反接已解决 |
+| SBUS 十通道遥控 | `03-固件工程/SBUS_RC_Test` | 已实机验证 |
+| 原地站立 | [Stand_Balance](03-固件工程/Stand_Balance/README.md) | 已编译和离线验证，未上车 |
+| 定腿长平衡 R30 | [Fixed_Balance](03-固件工程/Fixed_Balance/README.md) | 已编译、离线回归通过；用户反馈 R30 已基本平衡，作为全功能 demo 基线 |
+| **全功能 demo（R30 + 3 m/s 前后/转向/腿长 + 灯带/电池/SBUS/蜂鸣器 + FreeRTOS）** | [Full_Function_Demo](03-固件工程/Full_Function_Demo/README.md) | **R5**：R4 关光 R30 稳定项后实机一推就翻；R5 恢复 fixed_load/fixed_assist/still near_origin，只隔离位置 2.3×/trim（防回拉）；仍 150 mm/增量 CH3/偏航 1.00→0.45；编译 0/0、主机 26/26、150 mm 包线通过；**R5 未实机** |
 
 细节和遗留问题见 [`docs/项目现状与待办.md`](docs/项目现状与待办.md)。
 
@@ -42,6 +44,9 @@
 .\04-工具\build.ps1 can          # CAN_Motor_Test，增量编译
 .\04-工具\build.ps1 bat -Rebuild # battery-ws2812-demo，全量重编
 .\04-工具\build.ps1 sbus         # SBUS_RC_Test（遥控器通道测试）
+.\04-工具\build.ps1 stand        # Stand_Balance（原地站立）
+.\04-工具\build.ps1 fixed        # Fixed_Balance（120 mm 定腿长快速起控）
+.\04-工具\build.ps1 full         # Full_Function_Demo（全功能 demo，FreeRTOS）
 .\04-工具\build.ps1              # 不带参数：列出所有工程
 ```
 

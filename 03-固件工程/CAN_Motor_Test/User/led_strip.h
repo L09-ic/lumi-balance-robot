@@ -1,4 +1,4 @@
-﻿/**
+/**
   ******************************************************************************
   * @file    ws2812.h
   * @brief   WS2812/WS2812B 灯带驱动 (TIM1_CH1 PWM + DMA, 数据脚 PE09)
@@ -50,6 +50,12 @@ void LED_Strip_SetBrightness(uint8_t percent);
   */
 void LED_Strip_Show(void);
 
+/**
+  * @brief  连发多帧（用于抗 WS2812 偶发误码）
+  * @note   会阻塞等待每一帧，帧间留出复位低电平；只在内容变化时调用。
+  */
+void LED_Strip_ShowCopies(uint8_t copies);
+
 /** @brief 一帧是否还在发送中 (1=忙) */
 uint8_t LED_Strip_IsBusy(void);
 
@@ -63,4 +69,3 @@ void LED_Strip_WaitDone(uint32_t timeout_ms);
 uint16_t LED_Strip_GetLedCount(void);
 
 #endif /* __LED_STRIP_H__ */
-

@@ -210,6 +210,9 @@ void LED_Strip_Show(void)
   s_busy = 1U;
   s_start_tick = HAL_GetTick();
 
+  /* Cortex-M7 有写缓冲，确保帧缓存写入已经落到 SRAM，再启动 DMA。 */
+  __DSB();
+
   if (HAL_TIM_PWM_Start_DMA(&htim1, TIM_CHANNEL_1, s_dma_buf, (uint16_t)LED_Strip_BUF_LEN) != HAL_OK)
   {
     s_busy = 0U;
@@ -230,6 +233,27 @@ void LED_Strip_WaitDone(uint32_t timeout_ms)
     if ((HAL_GetTick() - start) >= timeout_ms)
     {
       break;
+    }
+  }
+}
+
+void LED_Strip_ShowCopies(uint8_t copies)
+{
+  uint8_t i;
+
+  if (copies == 0U)
+  {
+    return;
+  }
+
+  for (i = 0U; i < copies; i++)
+  {
+    LED_Strip_Show();
+    LED_Strip_WaitDone(20U);
+
+    if ((uint8_t)(i + 1U) < copies)
+    {
+      HAL_Delay(3U);   /* 满足帧间复位低电平，再发下一帧 */
     }
   }
 }

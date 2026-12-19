@@ -1,0 +1,26 @@
+{
+  "joint": {
+    "motor": "DM-J4310M-2EC",
+    "ratio": 10,
+    "rated_output_rpm": 120,
+    "unloaded_output_rpm": 232,
+    "rated_output_Nm": 5.2,
+    "peak_output_Nm": 18,
+    "output_limit_Nm": 5.2
+  },
+  "wheel": {
+    "motor": "DM-S3519-1EC motor without stock gearbox",
+    "driver": "DM3520",
+    "transmission": "custom planetary",
+    "ratio_numerator": 268,
+    "ratio_denominator": 17,
+    "driver_units": "output_shaft",
+    "stock_reference_ratio": [3591, 187],
+    "stock_rated_output_rpm": 395,
+    "stock_unloaded_output_rpm": 435,
+    "stock_reference_output_Nm": 3.5,
+    "limit_basis": "simulation proxy only, equal rotor torque and equal gearbox efficiency",
+    "extra_input_inertia_kg_m2": 0,
+    "inertia_basis": "unknown additional input inertia, zero baseline plus separate sensitivity sweep"
+  }
+}

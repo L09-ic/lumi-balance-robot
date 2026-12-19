@@ -1,4 +1,4 @@
-﻿/**
+/**
   ******************************************************************************
   * @file    motor_test.c
   * @brief   DM-MC02 CAN wiring test for the wheel-legged robot.
@@ -541,11 +541,14 @@ static void set_indicator(uint8_t r, uint8_t g, uint8_t b)
 static void update_led(uint32_t now)
 {
   static uint32_t last_ms;
+  static uint32_t last_key = 0xFFFFFFFFU;
   uint8_t enabled;
   uint8_t comm;
   uint32_t unknown;
+  uint32_t key;
   uint8_t i;
   uint8_t j;
+  dev_status_t st[DEV_NUM];
 
   if ((uint32_t)(now - last_ms) < 200U)
   {
@@ -556,6 +559,20 @@ static void update_led(uint32_t now)
   enabled = count_enabled(now);
   comm = count_comm_ok(now);
   unknown = s_unknown[1] + s_unknown[2];
+
+  /* 只有显示内容真正变化时才刷新，避免 200ms 周期性地给灯带发帧。
+   * 一次变化连发 3 帧：某一帧被灯带误读也能在几毫秒内被下一帧纠正。 */
+  key = (unknown != 0U) ? 0x80000000U : 0U;
+  for (i = 0U; i < DEV_NUM; i++)
+  {
+    st[i] = dev_status_of(&s_dev[i], now);
+    key |= ((uint32_t)st[i]) << (4U * i);
+  }
+  if (key == last_key)
+  {
+    return;
+  }
+  last_key = key;
 
   /* Overall colour on the small on-board LED. */
   if (enabled == DEV_NUM)
@@ -578,12 +595,11 @@ static void update_led(uint32_t now)
   /* Per-motor groups on the external strip. */
   for (i = 0U; i < DEV_NUM; i++)
   {
-    dev_status_t st = dev_status_of(&s_dev[i], now);
     uint8_t r = 0U;
     uint8_t g = 0U;
     uint8_t b = 0U;
 
-    switch (st)
+    switch (st[i])
     {
       case ST_OK:
         g = 100U;
@@ -623,7 +639,7 @@ static void update_led(uint32_t now)
   {
     LED_Strip_SetPixel(i, 0U, 0U, 0U);
   }
-  LED_Strip_Show();
+  LED_Strip_ShowCopies(3U);
 }
 
 static void print_bus_status(uint8_t bus)
@@ -657,6 +673,7 @@ static void print_bus_status(uint8_t bus)
 static void print_device_row(const dev_t *d, uint32_t now)
 {
   dev_status_t st;
+  int32_t age;
 
   service_enable();
   st = dev_status_of(d, now);
@@ -673,6 +690,15 @@ static void print_device_row(const dev_t *d, uint32_t now)
            (unsigned)d->fb_id,
            (unsigned)d->err,
            err_str(d->err));
+
+    age = (int32_t)(now - d->last_rx_ms);
+    if (age < 0)
+    {
+      age = 0;
+    }
+    printf(" rx=%u age=%ums",
+           (unsigned)d->rx_count,
+           (unsigned)age);
 
     if (d->mode_valid != 0U)
     {
@@ -992,8 +1018,6 @@ void dm_test_task(void)
     s_last_short_ms = now;
   }
 }
-
-
 
 
 

@@ -1,0 +1,65 @@
+<mujoco model="DM wheel legs">
+    <compiler angle="radian" inertiafromgeom="auto"/>
+    <option timestep="0.0005" gravity="0 0 -9.81" integrator="implicitfast"
+      solver="Newton" cone="elliptic" iterations="50" tolerance="1e-10" impratio="20"/>
+    <default>
+      <joint type="hinge" axis="0 1 0" damping=".002"/>
+      <geom contype="0" conaffinity="0" friction="0.7 0.001 0.0001" condim="3"
+          solref=".004 1" solimp=".95 .99 .001" rgba=".08 .55 .54 1"/>
+      <site size=".003" rgba="1 .4 .1 1"/>
+    </default>
+    <worldbody>
+     <light pos="0 -1 3" dir="0 .3 -1"/>
+     <geom type="plane" name="floor" size="5 5 .1" contype="1" conaffinity="2" rgba=".76 .81 .85 1"/>
+     <body name="chassis" pos="0 0 .188">
+      <freejoint/>
+      <inertial mass="3.06335952848723" pos="0 0 0" diaginertia="0.011646127087426328 0.014614777750491158 0.020631981704322202"/>
+      <geom name="case" type="box" size=".1075 .093 .0525" contype="2" conaffinity="1" rgba=".19 .27 .37 1"/>
+      <body name="LA" pos="-0.0475 0.101 0">
+       <joint name="LA" armature=".00015" limited="true" range="2.0375500428150053 3.0392859906939407"
+              solreflimit=".001 1" solimplimit=".98 .999 .001"/>
+       <geom type="capsule" fromto="0 0 0 0.09 0 0" size=".009" mass="0.024506876227897847" rgba=".95 .45 .11 1"/>
+       <body name="LAlower" pos="0.09 0 0">
+        <joint name="LAk"/>
+        <geom type="capsule" fromto="0 0 0 0.16 0 0" size=".006" mass="0.043567779960707285"/>
+        <site name="LAC" pos="0.16 0 0"/>
+        <geom type="cylinder" pos="0.16 -0.043 0" size=".021 .04575" euler="1.5707963 0 0" mass="0.24312377210216118" rgba=".3 .35 .4 1"/>
+        <body name="Lwheel" pos="0.16 0.0315 0">
+         <joint name="LW" damping=".0005" armature="0.0"/>
+         <inertial mass="0.5640471512770138" pos="0 0 0" diaginertia="0.0006863043713163067 0.001304077013752456 0.0006863043713163067"/>
+         <geom name="Ltire" type="ellipsoid" condim="4" size="0.068 0.068 0.0135" euler="1.570796326794897 0 0" contype="2" conaffinity="1" rgba=".095 .12 .16 1"/>
+         <geom type="box" pos="0 0 0" size=".055 .014 .004" rgba=".95 .54 .12 1"/>
+        </body></body></body>
+      <body name="LE" pos="0.0475 0.101 0">
+       <joint name="LE" armature=".00015" limited="true" range="0.10230666289585241 1.1040426107747876"
+              solreflimit=".001 1" solimplimit=".98 .999 .001"/>
+       <geom type="capsule" fromto="0 0 0 0.09 0 0" size=".009" mass="0.024506876227897847" rgba=".95 .45 .11 1"/>
+       <body name="LElower" pos="0.09 0 0">
+        <joint name="LEk"/>
+        <geom type="capsule" fromto="0 0 0 0.16 0 0" size=".006" mass="0.043567779960707285"/>
+        <site name="LEC" pos="0.16 0 0"/></body></body>
+      <body name="RA" pos="-0.0475 -0.101 0">
+       <joint name="RA" armature=".00015" limited="true" range="2.0375500428150053 3.0392859906939407"
+              solreflimit=".001 1" solimplimit=".98 .999 .001"/>
+       <geom type="capsule" fromto="0 0 0 0.09 0 0" size=".009" mass="0.024506876227897847" rgba=".95 .45 .11 1"/>
+       <body name="RAlower" pos="0.09 0 0">
+        <joint name="RAk"/>
+        <geom type="capsule" fromto="0 0 0 0.16 0 0" size=".006" mass="0.043567779960707285"/>
+        <site name="RAC" pos="0.16 0 0"/></body></body>
+      <body name="RE" pos="0.0475 -0.101 0">
+       <joint name="RE" armature=".00015" limited="true" range="0.10230666289585241 1.1040426107747876"
+              solreflimit=".001 1" solimplimit=".98 .999 .001"/>
+       <geom type="capsule" fromto="0 0 0 0.09 0 0" size=".009" mass="0.024506876227897847" rgba=".95 .45 .11 1"/>
+       <body name="RElower" pos="0.09 0 0">
+        <joint name="REk"/>
+        <geom type="capsule" fromto="0 0 0 0.16 0 0" size=".006" mass="0.043567779960707285"/>
+        <site name="REC" pos="0.16 0 0"/>
+        <geom type="cylinder" pos="0.16 0.043 0" size=".021 .04575" euler="1.5707963 0 0" mass="0.24312377210216118" rgba=".3 .35 .4 1"/>
+        <body name="Rwheel" pos="0.16 -0.0315 0">
+         <joint name="RW" damping=".0005" armature="0.0"/>
+         <inertial mass="0.5640471512770138" pos="0 0 0" diaginertia="0.0006863043713163067 0.001304077013752456 0.0006863043713163067"/>
+         <geom name="Rtire" type="ellipsoid" condim="4" size="0.068 0.068 0.0135" euler="1.570796326794897 0 0" contype="2" conaffinity="1" rgba=".095 .12 .16 1"/>
+         <geom type="box" pos="0 0 0" size=".055 .014 .004" rgba=".95 .54 .12 1"/>
+        </body></body></body></body></worldbody>
+    <equality><connect site1="LAC" site2="LEC" solref=".002 1" solimp=".99 .999 .001"/><connect site1="RAC" site2="REC" solref=".002 1" solimp=".99 .999 .001"/></equality><actuator><motor name="LA" joint="LA" gear="10" ctrlrange="-0.52 0.52"/><motor name="LE" joint="LE" gear="10" ctrlrange="-0.52 0.52"/><motor name="LW" joint="LW" gear="15.764705882352942" ctrlrange="-0.18226120857699804 0.18226120857699804"/><motor name="RA" joint="RA" gear="10" ctrlrange="-0.52 0.52"/><motor name="RE" joint="RE" gear="10" ctrlrange="-0.52 0.52"/><motor name="RW" joint="RW" gear="15.764705882352942" ctrlrange="-0.18226120857699804 0.18226120857699804"/></actuator>
+    <keyframe><key name="upright" qpos="0 0 .188 1 0 0 0 2.801011944417465 -2.2040824808394683 0.0 0.3405807091723281 2.2040824808394683 2.801011944417465 -2.2040824808394683 0.3405807091723281 2.2040824808394683 0.0"/></keyframe></mujoco>

@@ -47,8 +47,14 @@ Listings/
 DebugConfig/
 
 # ---------- Python ----------
+.venv/
+/04-工具/wheel_sim/assembly.cache
 __pycache__/
 *.pyc
+
+# ---------- 临时目录 / 构建日志 ----------
+/tmpvjixvqny/
+/04-工具/build_logs/
 
 # ---------- 系统 / 编辑器 ----------
 Thumbs.db

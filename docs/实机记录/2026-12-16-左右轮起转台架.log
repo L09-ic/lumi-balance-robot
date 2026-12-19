@@ -1,0 +1,20 @@
+WAIT CH6 HIGH (now LOW, ch6=192)
+WAIT CH6 HIGH (now LOW, ch6=192)
+WAIT CH6 HIGH (now LOW, ch6=192)
+WAIT CH6 HIGH (now LOW, ch6=192)
+WAIT CH6 HIGH (now LOW, ch6=192)
+CONFIG LW Gr1e5=1920321 k1e3=1218 P1e3=12500 V1e3=200000 T1e3=10CONFIG RW Gr1e5=1920300 k1e3=1218 P1e3=12500 V1e3=200000 T1e3=10000 max_mNm=800
+ENABLED: zero torque, settling
+PROGRESS LW + 99 mNm
+PROGRESS LW + 199 mNm
+PROGRESS LW + 299 mNm
+RESULT LW + BREAK phys_cmd=340 wire_cmd=414 fb_phys=330 fb_wire=402 rotor=540 speed=1844 step=34/80
+PROGRESS RW + 99 mNm
+PROGRESS RW + 199 mNm
+RESULT RW + BREAK phys_cmd=299 wire_cmd=365 fb_phys=230 fb_wire=280 rotor=845 speed=1606 step=30/80
+PROGRESS LW - -99 mNm
+RESULT LW - BREAK phys_cmd=-190 wire_cmd=-231 fb_phys=-186 fb_wire=-227 rotor=-316 speed=-1249 step=19/80
+PROGRESS RW - -99 mNm
+PROGRESS RW - -199 mNm
+RESULT RW - BREAK phys_cmd=-280 wire_cmd=-341 fb_phys=-226 fb_wire=-275 rotor=-424 speed=-1249 step=28/80
+DONE: wheels disabled. Return CH6 LOW, then HIGH to repeat.
