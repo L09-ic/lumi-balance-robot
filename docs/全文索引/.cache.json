@@ -1,0 +1,347 @@
+{
+ "generated": "pdf_index.py",
+ "entries": [
+  {
+   "src": "02-硬件资料\\主控板\\DM-MC02\\2D图纸\\LCD模块\\DM_TFT-V1.1.pdf",
+   "txt": "docs\\全文索引\\02-硬件资料__主控板__DM-MC02__2D图纸__LCD模块__DM_TFT-V1.1.txt",
+   "pages": 1,
+   "chars": 2363,
+   "status": "cached",
+   "empty_pages": 0
+  },
+  {
+   "src": "02-硬件资料\\主控板\\DM-MC02\\2D图纸\\LCD模块\\QT169-TSC12PG01.pdf",
+   "txt": "docs\\全文索引\\02-硬件资料__主控板__DM-MC02__2D图纸__LCD模块__QT169-TSC12PG01.txt",
+   "pages": 7,
+   "chars": 7116,
+   "status": "cached",
+   "empty_pages": 0
+  },
+  {
+   "src": "02-硬件资料\\主控板\\DM-MC02\\2D图纸\\LCD模块\\ST7789V2_SPEC_V1.0.pdf",
+   "txt": "docs\\全文索引\\02-硬件资料__主控板__DM-MC02__2D图纸__LCD模块__ST7789V2_SPEC_V1.0.txt",
+   "pages": 319,
+   "chars": 427425,
+   "status": "cached",
+   "empty_pages": 0
+  },
+  {
+   "src": "02-硬件资料\\主控板\\DM-MC02\\2D图纸\\原理图\\CtrBoard-H7_V1.0-240124.pdf",
+   "txt": "docs\\全文索引\\02-硬件资料__主控板__DM-MC02__2D图纸__原理图__CtrBoard-H7_V1.0-240124.txt",
+   "pages": 6,
+   "chars": 20246,
+   "status": "cached",
+   "empty_pages": 0
+  },
+  {
+   "src": "02-硬件资料\\主控板\\DM-MC02\\2D图纸\\原理图\\CtrBoard-H7_V1.0-管脚标注图240127.pdf",
+   "txt": "docs\\全文索引\\02-硬件资料__主控板__DM-MC02__2D图纸__原理图__CtrBoard-H7_V1.0-管脚标注图240127.txt",
+   "pages": 2,
+   "chars": 1879,
+   "status": "cached",
+   "empty_pages": 1
+  },
+  {
+   "src": "02-硬件资料\\主控板\\DM-MC02\\说明书\\数据手册\\bst-bmi088-ds001.pdf",
+   "txt": "docs\\全文索引\\02-硬件资料__主控板__DM-MC02__说明书__数据手册__bst-bmi088-ds001.txt",
+   "pages": 0,
+   "chars": 0,
+   "status": "error: DependencyError: cryptography>=3.1 is required for AES algorithm"
+  },
+  {
+   "src": "02-硬件资料\\主控板\\DM-MC02\\说明书\\数据手册\\DCX-5640-AF，78mm规格书.pdf",
+   "txt": "docs\\全文索引\\02-硬件资料__主控板__DM-MC02__说明书__数据手册__DCX-5640-AF，78mm规格书.txt",
+   "pages": 6,
+   "chars": 1684,
+   "status": "cached",
+   "empty_pages": 0
+  },
+  {
+   "src": "02-硬件资料\\主控板\\DM-MC02\\说明书\\数据手册\\OV5640_CSP3_DS_1 0_Sida (2).pdf",
+   "txt": "docs\\全文索引\\02-硬件资料__主控板__DM-MC02__说明书__数据手册__OV5640_CSP3_DS_1 0_Sida (2).txt",
+   "pages": 180,
+   "chars": 224486,
+   "status": "cached",
+   "empty_pages": 2
+  },
+  {
+   "src": "02-硬件资料\\主控板\\DM-MC02\\说明书\\数据手册\\stm32h723vg.pdf",
+   "txt": "docs\\全文索引\\02-硬件资料__主控板__DM-MC02__说明书__数据手册__stm32h723vg.txt",
+   "pages": 235,
+   "chars": 382268,
+   "status": "cached",
+   "empty_pages": 0
+  },
+  {
+   "src": "02-硬件资料\\主控板\\DM-MC02\\说明书\\达妙科技DM-MC-Board02电机开发板使用说明书V1.1.pdf",
+   "txt": "docs\\全文索引\\02-硬件资料__主控板__DM-MC02__说明书__达妙科技DM-MC-Board02电机开发板使用说明书V1.1.txt",
+   "pages": 17,
+   "chars": 9232,
+   "status": "cached",
+   "empty_pages": 0
+  },
+  {
+   "src": "02-硬件资料\\电机\\DJI-M2006\\RM M2006 P36直流无刷减速电机使用说明.pdf",
+   "txt": "docs\\全文索引\\02-硬件资料__电机__DJI-M2006__RM M2006 P36直流无刷减速电机使用说明.txt",
+   "pages": 0,
+   "chars": 0,
+   "status": "error: DependencyError: cryptography>=3.1 is required for AES algorithm"
+  },
+  {
+   "src": "02-硬件资料\\电机\\DM-H3510\\2D图纸\\3510 轮毂电机-241112.pdf",
+   "txt": "docs\\全文索引\\02-硬件资料__电机__DM-H3510__2D图纸__3510 轮毂电机-241112.txt",
+   "pages": 1,
+   "chars": 167,
+   "status": "cached",
+   "empty_pages": 0
+  },
+  {
+   "src": "02-硬件资料\\电机\\DM-H3510\\说明书\\DM-H3510轮毂电机说明书.pdf",
+   "txt": "docs\\全文索引\\02-硬件资料__电机__DM-H3510__说明书__DM-H3510轮毂电机说明书.txt",
+   "pages": 14,
+   "chars": 9937,
+   "status": "cached",
+   "empty_pages": 0
+  },
+  {
+   "src": "02-硬件资料\\电机\\DM-H6215\\2D图纸\\6215_轮毂电机20251203.PDF",
+   "txt": "docs\\全文索引\\02-硬件资料__电机__DM-H6215__2D图纸__6215_轮毂电机20251203.txt",
+   "pages": 1,
+   "chars": 187,
+   "status": "cached",
+   "empty_pages": 0
+  },
+  {
+   "src": "02-硬件资料\\电机\\DM-H6215\\说明书\\DM-H6215轮毂电机使用教程V2.pdf",
+   "txt": "docs\\全文索引\\02-硬件资料__电机__DM-H6215__说明书__DM-H6215轮毂电机使用教程V2.txt",
+   "pages": 69,
+   "chars": 30075,
+   "status": "cached",
+   "empty_pages": 1
+  },
+  {
+   "src": "02-硬件资料\\电机\\DM-H6215\\说明书\\DM-H6215轮毂电机说明书V1.0-20240607.pdf",
+   "txt": "docs\\全文索引\\02-硬件资料__电机__DM-H6215__说明书__DM-H6215轮毂电机说明书V1.0-20240607.txt",
+   "pages": 12,
+   "chars": 7348,
+   "status": "cached",
+   "empty_pages": 0
+  },
+  {
+   "src": "02-硬件资料\\电机\\DM-J3507-2EC\\2D图纸\\DM 3508-7减速电机.PDF",
+   "txt": "docs\\全文索引\\02-硬件资料__电机__DM-J3507-2EC__2D图纸__DM 3508-7减速电机.txt",
+   "pages": 1,
+   "chars": 202,
+   "status": "cached",
+   "empty_pages": 0
+  },
+  {
+   "src": "02-硬件资料\\电机\\DM-J3507-2EC\\说明书\\DM-J3507-2EC Gear Motor User Manual V1.1 2026-04-16.pdf",
+   "txt": "docs\\全文索引\\02-硬件资料__电机__DM-J3507-2EC__说明书__DM-J3507-2EC Gear Motor User Manual V1.1 2026-04-16.txt",
+   "pages": 50,
+   "chars": 56223,
+   "status": "cached",
+   "empty_pages": 0
+  },
+  {
+   "src": "02-硬件资料\\电机\\DM-J3507-2EC\\说明书\\DM-J3507-2EC 使用说明书 V1.1(1).pdf",
+   "txt": "docs\\全文索引\\02-硬件资料__电机__DM-J3507-2EC__说明书__DM-J3507-2EC 使用说明书 V1.1(1).txt",
+   "pages": 15,
+   "chars": 11662,
+   "status": "cached",
+   "empty_pages": 0
+  },
+  {
+   "src": "02-硬件资料\\电机\\DM-J3507-2EC\\说明书\\DM-J3507-2EC减速电机说明书V1.0.pdf",
+   "txt": "docs\\全文索引\\02-硬件资料__电机__DM-J3507-2EC__说明书__DM-J3507-2EC减速电机说明书V1.0.txt",
+   "pages": 15,
+   "chars": 10059,
+   "status": "cached",
+   "empty_pages": 0
+  },
+  {
+   "src": "02-硬件资料\\电机\\DM-J4310M-2EC\\2D图纸\\DM-J4310M-2EC 减速电机20261106.PDF",
+   "txt": "docs\\全文索引\\02-硬件资料__电机__DM-J4310M-2EC__2D图纸__DM-J4310M-2EC 减速电机20261106.txt",
+   "pages": 1,
+   "chars": 286,
+   "status": "cached",
+   "empty_pages": 0
+  },
+  {
+   "src": "02-硬件资料\\电机\\DM-J4310M-2EC\\说明书\\DM-J4310M-2EC 减速电机使用说明书V1.1 2026-10-21.pdf",
+   "txt": "docs\\全文索引\\02-硬件资料__电机__DM-J4310M-2EC__说明书__DM-J4310M-2EC 减速电机使用说明书V1.1 2026-10-21.txt",
+   "pages": 45,
+   "chars": 27678,
+   "status": "cached",
+   "empty_pages": 0
+  },
+  {
+   "src": "02-硬件资料\\电机\\DM-J4310P-2EC\\2D图纸\\4310 减速电机-rau 3505-2250717.PDF",
+   "txt": "docs\\全文索引\\02-硬件资料__电机__DM-J4310P-2EC__2D图纸__4310 减速电机-rau 3505-2250717.txt",
+   "pages": 1,
+   "chars": 236,
+   "status": "cached",
+   "empty_pages": 0
+  },
+  {
+   "src": "02-硬件资料\\电机\\DM-J4310P-2EC\\说明书\\DM-J4310P-2EC Geared Motor User Manual V1.3 2026-09-14.pdf",
+   "txt": "docs\\全文索引\\02-硬件资料__电机__DM-J4310P-2EC__说明书__DM-J4310P-2EC Geared Motor User Manual V1.3 2026-09-14.txt",
+   "pages": 50,
+   "chars": 55066,
+   "status": "cached",
+   "empty_pages": 0
+  },
+  {
+   "src": "02-硬件资料\\电机\\DM-J4310P-2EC\\说明书\\DM-J4310P-2EC 减速电机使用说明书 V1.3 2026-09-14.pdf",
+   "txt": "docs\\全文索引\\02-硬件资料__电机__DM-J4310P-2EC__说明书__DM-J4310P-2EC 减速电机使用说明书 V1.3 2026-09-14.txt",
+   "pages": 45,
+   "chars": 27923,
+   "status": "cached",
+   "empty_pages": 0
+  },
+  {
+   "src": "02-硬件资料\\电机\\DM-J4340P-2EC\\2D图纸\\DM 4340P 20250728-标注公差.PDF",
+   "txt": "docs\\全文索引\\02-硬件资料__电机__DM-J4340P-2EC__2D图纸__DM 4340P 20250728-标注公差.txt",
+   "pages": 1,
+   "chars": 244,
+   "status": "cached",
+   "empty_pages": 0
+  },
+  {
+   "src": "02-硬件资料\\电机\\DM-J4340P-2EC\\2D图纸\\DM4340P 减速电机-rau 3505-20250301.PDF",
+   "txt": "docs\\全文索引\\02-硬件资料__电机__DM-J4340P-2EC__2D图纸__DM4340P 减速电机-rau 3505-20250301.txt",
+   "pages": 1,
+   "chars": 213,
+   "status": "cached",
+   "empty_pages": 0
+  },
+  {
+   "src": "02-硬件资料\\电机\\DM-J4340P-2EC\\说明书\\DM-J4340P-2EC Geared Motor User Manual V1.2 2026-09-14.pdf",
+   "txt": "docs\\全文索引\\02-硬件资料__电机__DM-J4340P-2EC__说明书__DM-J4340P-2EC Geared Motor User Manual V1.2 2026-09-14.txt",
+   "pages": 50,
+   "chars": 54903,
+   "status": "cached",
+   "empty_pages": 0
+  },
+  {
+   "src": "02-硬件资料\\电机\\DM-J4340P-2EC\\说明书\\DM-J4340P-2EC V1.1 Geared Motor User Manual V1.4 2026-09-14.pdf",
+   "txt": "docs\\全文索引\\02-硬件资料__电机__DM-J4340P-2EC__说明书__DM-J4340P-2EC V1.1 Geared Motor User Manual V1.4 2026-09-14.txt",
+   "pages": 50,
+   "chars": 55369,
+   "status": "cached",
+   "empty_pages": 0
+  },
+  {
+   "src": "02-硬件资料\\电机\\DM-J4340P-2EC\\说明书\\DM-J4340P-2EC V1.1 减速电机使用说明书V1.4 2026-09-14.pdf",
+   "txt": "docs\\全文索引\\02-硬件资料__电机__DM-J4340P-2EC__说明书__DM-J4340P-2EC V1.1 减速电机使用说明书V1.4 2026-09-14.txt",
+   "pages": 46,
+   "chars": 29396,
+   "status": "cached",
+   "empty_pages": 0
+  },
+  {
+   "src": "02-硬件资料\\电机\\DM-J4340P-2EC\\说明书\\DM-J4340P-2EC 减速电机使用说明书V1.2 2026-09-14.pdf",
+   "txt": "docs\\全文索引\\02-硬件资料__电机__DM-J4340P-2EC__说明书__DM-J4340P-2EC 减速电机使用说明书V1.2 2026-09-14.txt",
+   "pages": 46,
+   "chars": 29076,
+   "status": "cached",
+   "empty_pages": 0
+  },
+  {
+   "src": "02-硬件资料\\电机\\DM-S2325-1EC\\2D图纸\\DM-S2325-1EC 转子.PDF",
+   "txt": "docs\\全文索引\\02-硬件资料__电机__DM-S2325-1EC__2D图纸__DM-S2325-1EC 转子.txt",
+   "pages": 1,
+   "chars": 700,
+   "status": "cached",
+   "empty_pages": 0
+  },
+  {
+   "src": "02-硬件资料\\电机\\DM-S2325-1EC\\2D图纸\\DM-S2325-1EC.pdf",
+   "txt": "docs\\全文索引\\02-硬件资料__电机__DM-S2325-1EC__2D图纸__DM-S2325-1EC.txt",
+   "pages": 1,
+   "chars": 239,
+   "status": "cached",
+   "empty_pages": 0
+  },
+  {
+   "src": "02-硬件资料\\电机\\DM-S2325-1EC\\2D图纸\\DM3520-1EC驱动器_V1.1 2D图(260522).pdf",
+   "txt": "docs\\全文索引\\02-硬件资料__电机__DM-S2325-1EC__2D图纸__DM3520-1EC驱动器_V1.1 2D图(260522).txt",
+   "pages": 1,
+   "chars": 81,
+   "status": "cached",
+   "empty_pages": 0
+  },
+  {
+   "src": "02-硬件资料\\电机\\DM-S2325-1EC\\测试数据\\2325测试数据.pdf",
+   "txt": "docs\\全文索引\\02-硬件资料__电机__DM-S2325-1EC__测试数据__2325测试数据.txt",
+   "pages": 3,
+   "chars": 277,
+   "status": "cached",
+   "empty_pages": 0
+  },
+  {
+   "src": "02-硬件资料\\电机\\DM-S2325-1EC\\说明书\\DM-S2325-1EC separable motor User Manual V1.1.pdf",
+   "txt": "docs\\全文索引\\02-硬件资料__电机__DM-S2325-1EC__说明书__DM-S2325-1EC separable motor User Manual V1.1.txt",
+   "pages": 47,
+   "chars": 54056,
+   "status": "cached",
+   "empty_pages": 0
+  },
+  {
+   "src": "02-硬件资料\\电机\\DM-S2325-1EC\\说明书\\DM-S2325-1EC减速电机（含DM3520-1EC驱动器）使用说明书V1.0 9.16.pdf",
+   "txt": "docs\\全文索引\\02-硬件资料__电机__DM-S2325-1EC__说明书__DM-S2325-1EC减速电机（含DM3520-1EC驱动器）使用说明书V1.0 9.16.txt",
+   "pages": 22,
+   "chars": 12516,
+   "status": "cached",
+   "empty_pages": 0
+  },
+  {
+   "src": "02-硬件资料\\电机\\DM-S3519-1EC\\2D图纸\\DM-S3519-1EC 减速电机.PDF",
+   "txt": "docs\\全文索引\\02-硬件资料__电机__DM-S3519-1EC__2D图纸__DM-S3519-1EC 减速电机.txt",
+   "pages": 1,
+   "chars": 216,
+   "status": "cached",
+   "empty_pages": 0
+  },
+  {
+   "src": "02-硬件资料\\电机\\DM-S3519-1EC\\2D图纸\\DM3519 太阳轮图纸.pdf",
+   "txt": "docs\\全文索引\\02-硬件资料__电机__DM-S3519-1EC__2D图纸__DM3519 太阳轮图纸.txt",
+   "pages": 1,
+   "chars": 425,
+   "status": "cached",
+   "empty_pages": 0
+  },
+  {
+   "src": "02-硬件资料\\电机\\DM-S3519-1EC\\2D图纸\\DM3520-1EC驱动器 2D图(停产).pdf",
+   "txt": "docs\\全文索引\\02-硬件资料__电机__DM-S3519-1EC__2D图纸__DM3520-1EC驱动器 2D图(停产).txt",
+   "pages": 1,
+   "chars": 91,
+   "status": "cached",
+   "empty_pages": 0
+  },
+  {
+   "src": "02-硬件资料\\电机\\DM-S3519-1EC\\2D图纸\\DM3520-1EC驱动器_V1.1 2D图(260522).pdf",
+   "txt": "docs\\全文索引\\02-硬件资料__电机__DM-S3519-1EC__2D图纸__DM3520-1EC驱动器_V1.1 2D图(260522).txt",
+   "pages": 1,
+   "chars": 81,
+   "status": "cached",
+   "empty_pages": 0
+  },
+  {
+   "src": "02-硬件资料\\电机\\DM-S3519-1EC\\测试数据\\DM-S3519-1EC 减速电机测试数据.pdf",
+   "txt": "docs\\全文索引\\02-硬件资料__电机__DM-S3519-1EC__测试数据__DM-S3519-1EC 减速电机测试数据.txt",
+   "pages": 1,
+   "chars": 205,
+   "status": "cached",
+   "empty_pages": 0
+  },
+  {
+   "src": "02-硬件资料\\电机\\DM-S3519-1EC\\说明书\\DM-S3519-1EC减速电机（含DM3520-1EC驱动器）使用说明书V1.2.pdf",
+   "txt": "docs\\全文索引\\02-硬件资料__电机__DM-S3519-1EC__说明书__DM-S3519-1EC减速电机（含DM3520-1EC驱动器）使用说明书V1.2.txt",
+   "pages": 21,
+   "chars": 11880,
+   "status": "cached",
+   "empty_pages": 0
+  }
+ ]
+}

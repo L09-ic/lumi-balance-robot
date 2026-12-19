@@ -1,0 +1,22 @@
+# 文本文件在仓库里统一存 LF，检出到 Windows 时转回 CRLF（Keil 友好）
+* text=auto eol=crlf
+
+# 二进制文件：禁止换行转换
+*.pdf binary
+*.hex binary
+*.axf binary
+*.a binary
+*.lib binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.zip binary
+*.xlsx binary
+*.PcbDoc binary
+*.IntLib binary
+*.Logic binary
+
+# Keil 工程文件本身是 XML 文本
+*.uvprojx text eol=crlf
+*.uvoptx text eol=crlf

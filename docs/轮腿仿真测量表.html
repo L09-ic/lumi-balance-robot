@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>轮腿机器人 · 仿真测量表</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;padding:24px 16px 52px;max-width:980px;background:#f3f6f8;color:#173041;font:16px/1.6 "Microsoft YaHei",sans-serif}
+h1,h2,p{margin:0 0 10px}h1{font-size:28px}h2{font-size:19px}section{background:white;margin:16px 0;padding:20px;border:1px solid #d7e1e6;border-radius:14px;break-inside:avoid}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:center}
+input,textarea,button{font:inherit;border-radius:6px;padding:6px 9px;border:1px solid #aabac5;width:100%;min-width:0}
+label{display:grid;grid-template-columns:1fr 34%;align-items:center;gap:8px;margin:7px 0}
+small,footer{color:#496578;font-size:14px}svg{width:100%;display:block}text{fill:#18394c;font-size:18px}
+button{background:#006d64;color:white;border:0;width:auto;padding:9px 20px;cursor:pointer}output{display:block;background:#e5f5ef;padding:10px;color:#085b50;border-radius:7px;margin-top:10px}
+textarea{margin:8px 0;display:block}summary{cursor:pointer;font-weight:bold}li{margin-bottom:6px}
+@media(max-width:700px){.grid{grid-template-columns:1fr}section{padding:13px}body{font-size:15px}}
+@media print{body{padding:0;background:white;font-size:12px}section{padding:10px;margin:8px 0}button,#data,footer{display:none}input{padding:3px}}
+</style>
+<header><small>DM-MC02　/　五连杆　/　平地直立</small>
+<h1>轮腿机器人仿真测量表</h1>
+<p>第一轮只填第 1、2 部分，能量多少填多少。电池按使用位置装好，断开供电，支稳机身。长度用 mm，质量用 g。空白表示未知。</p></header>
+<section>
+<h2>1　沿一侧腿量五段轴心距</h2>
+<div class="grid">
+<div>
+<svg viewBox="0 0 400 320" role="img" aria-label="前髋 A 经 B 到轮轴 C，再经 D 回到后髋 E。O 是 AE 中点，虚线 OC 表示虚拟腿长。">
+<rect x="88" y="28" width="224" height="62" rx="9" fill="#e5edf3"/>
+<circle cx="200" cy="254" r="54" fill="#f1f5f7" stroke="#b9cad4" stroke-width="6"/>
+<g fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path d="M140 70H260" stroke="#577284" stroke-width="5"/>
+<path d="M140 70L52 142L200 254L348 142L260 70" stroke="#08796c" stroke-width="10"/>
+<path d="M200 70V254" stroke="#ba541f" stroke-width="3" stroke-dasharray="6 6"/>
+</g>
+<g fill="white" stroke="#173041" stroke-width="3">
+<circle cx="140" cy="70" r="8"/><circle cx="52" cy="142" r="8"/><circle cx="200" cy="254" r="8"/><circle cx="348" cy="142" r="8"/><circle cx="260" cy="70" r="8"/>
+</g>
+<circle cx="200" cy="70" r="5" fill="#ba541f"/>
+<g text-anchor="middle" font-weight="bold">
+<text x="45" y="47">← 前</text><text x="140" y="55">A</text><text x="260" y="55">E</text>
+<text x="200" y="100">O</text><text x="29" y="148">B</text><text x="371" y="148">D</text><text x="200" y="286">C</text>
+<text x="200" y="55">l₅</text><text x="76" y="96">l₁</text><text x="103" y="217">l₂</text><text x="297" y="217">l₃</text><text x="324" y="96">l₄</text><text x="223" y="171" style="fill:#a83f10">L₀</text>
+</g></svg>
+<small>统一按车头朝左记录。图只表示连接关系，实际杆件可以弯曲或交叉。若两根下杆没有共用轮轴 C，请附侧面照片并标出各轴。</small>
+</div>
+<div>
+<p>从前髋 A 出发，沿着杆件找到 B、C、D 和后髋 E。量两轴中心之间的直线距离。左右对称时先量一侧。</p>
+<div id="leg"></div>
+<small>同直径圆孔可量两孔同侧边缘的距离。若髋轴不等高，另记前后高差。方向约定仅用于采集，电机编号稍后核对。</small>
+</div></div></section>
+<section>
+<h2>2　量车轮、整车和常用站姿</h2>
+<div class="grid"><div id="base"></div><div id="pose"></div></div>
+<p><small>轮距沿左右方向量两条胎面中心线的距离。O 是 A、E 连线中点。L₀ 是 O 到轮轴 C 的直线距离，轮轴偏前或偏后时也按斜距量。只记录机构能自然到达的位置，可留空。</small></p>
+<p><small>有条件时保持正常轮载，沿直线无打滑地滚动 3 圈，记录总距离。测不了就填带胎外径。另附带尺的正侧面照片，标车头、前后髋和电池位置。</small></p>
+<output id="result" aria-live="polite"></output></section>
+<section>
+<h2>3　平衡控制参数，可稍后补</h2>
+<p>优先用带材料和质量信息的实车 CAD 或现成称重记录。无需为填表拆车。机身含电池、四个固定髋电机、主控、支架和线束，排除两侧活动腿和轮组。</p>
+<div class="grid"><div id="body"></div><div id="mass"></div></div>
+<small>以机身水平时的 O 为原点，前、上为正。质心指机身自身的质心。轮组总质量含轮端电机、轮胎和安装件，另列随轮转动的部分用于估算惯量。若左右不同，请在备注中分别列出。</small>
+<details><summary>后续如何用这些数据</summary>
+<ul>
+<li>用 A、B、C、D、E 的位置检查五连杆装配方向、运动范围和干涉。照片中最好让尺和连杆处于同一平面。</li>
+<li>用整车质量核对机身、两侧活动腿和两套轮组的质量之和。每个零件只计一次。可补各杆质量、质心位置和轮端电机安装方式。</li>
+<li>用 CAD 或简化形状估算机身绕过质心的左右轴俯仰惯量、等效腿质心和惯量、车轮绕轮轴的转动惯量。电机内部转子按传动比折算，不能把整个轮端电机都当作随轮旋转。</li>
+<li>与实车对齐时，再记录四个关节的参考姿态、编码器读数和正方向，左右轮正方向，IMU 安装朝向与水平偏差，以及控制周期、延迟和实际力矩限制。</li>
+</ul></details></section>
+<section><h2>4　带走记录</h2>
+<small>备注可写测了哪一侧、结构版本、左右差异、估计值、额外传动或弹簧等。页面离线运行，关闭前请下载或复制记录。</small>
+<textarea id="notes" rows="3" aria-label="测量备注"></textarea>
+<button id="save" type="button">下载测量记录 .txt</button>
+<textarea id="data" aria-label="可复制的测量记录" rows="6" readonly></textarea></section>
+<footer>参考文件位于 01-参考项目/wheel-legged-master/硬件。打印件版的 仿真/simulation/ 下，blance_leg2.slx 和 VMC_calc.m 使用 75、140、140、75、80 mm。机加版的 User/Algorithm/VMC/VMC_calc.c 使用 83.3、160、160、83.3、88 mm。以上按 l₁ 至 l₅ 排列。get_k_length.m 使用轮半径 60.3 mm，get_k.m 的拟合区间为 100–210 mm。以上均为参考值。</footer>
+<script>
+const el=id=>document.getElementById(id)
+const groups={
+leg:{ab:'AB　前髋至前侧肘轴 l₁',bc:'BC　该肘轴至轮轴 l₂',cd:'CD　轮轴至另一肘轴 l₃',de:'DE　该肘轴至后髋 l₄',ae:'AE　两髋轴间距 l₅'},
+base:{diam:'带胎外径',roll:'滚动 3 圈总距离',track:'左右轮距',total:'整车含电池质量'},
+pose:{normal:'常用腿长 OC',low:'最短可用 OC',high:'最长可用 OC',offset:'常用站姿 C 相对 O 前移量'},
+body:{length:'机身前后长',width:'机身左右宽',height:'机身上下高',x:'机身质心前移量',z:'机身质心高度差'},
+mass:{bodyMass:'机身质量',legMass:'单侧四杆及活动附件质量',wheelMass:'单侧轮组总质量',spinMass:'其中随轮转动部分质量',tire:'胎面宽度'}}
+const fields=[]
+for(const [group,items] of Object.entries(groups)){
+ for(const [id,title] of Object.entries(items)){
+  const unit=title.includes('质量')?'g':'mm'
+  const label=document.createElement('label'), input=document.createElement('input')
+  input.type='number';input.step='any';input.id=id
+  if(!['x','z','offset'].includes(id))input.min='0.001'
+  label.append(title+' ('+unit+')',input);el(group).append(label)
+  fields.push({id,title,unit,input})
+ }
+}
+function update(){
+ const lines=['轮腿仿真实测记录'], v={}, info=[]
+ for(const {id,title,unit,input} of fields){
+  if(!input.validity.valid){info.push('请检查'+title);continue}
+  if(input.value==='')continue
+  v[id]=Number(input.value);lines.push(title+' = '+input.value+' '+unit)
+ }
+ if(v.diam)info.push('外径估算半径 '+(v.diam/2).toFixed(2)+' mm')
+ if(v.roll)info.push('滚动半径 '+(v.roll/(6*Math.PI)).toFixed(2)+' mm')
+ if(v.low>v.high||v.normal<v.low||v.normal>v.high)info.push('请核对三档腿长的顺序')
+ if(v.spinMass>v.wheelMass)info.push('旋转部分质量超过轮组总质量')
+ if(v.total&&v.legMass&&v.wheelMass){
+  const rest=v.total-2*(v.legMass+v.wheelMass)
+  info.push(rest>0?'按左右对称反推机身质量 '+rest.toFixed(1)+' g':'请检查质量单位或重复计重')
+  if(v.bodyMass)info.push('整车减各部分合计 '+(rest-v.bodyMass).toFixed(1)+' g')
+ }
+ if(el('notes').value)lines.push('备注　'+el('notes').value)
+ el('result').textContent=info.join('　｜　')||'填入轮径或滚动距离后自动换算半径。'
+ el('data').value=lines.concat(info).join('\n')
+}
+document.addEventListener('input',update);update()
+el('save').onclick=()=>{
+ update()
+ if(!fields.every(f=>f.input.reportValidity()))return
+ const a=document.createElement('a')
+ a.href=URL.createObjectURL(new Blob(['\uFEFF',el('data').value],{type:'text/plain;charset=utf-8'}))
+ a.download='轮腿仿真实测记录.txt';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1500)
+}
+</script>
+</html>
