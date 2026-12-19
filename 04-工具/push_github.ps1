@@ -1,6 +1,6 @@
 ﻿# 把当前仓库推送到 GitHub（首次会自动添加远端）
 # 用法：.\04-工具\push_github.ps1 你的GitHub用户名
-#       .\04-工具\push_github.ps1 你的GitHub用户名 -Repo wheel-legged-bot
+#       .\04-工具\push_github.ps1 你的GitHub用户名 -Repo lumi-balance-robot
 #       .\04-工具\push_github.ps1 你的GitHub用户名 -NoPush     只配置远端，不推送
 #       .\04-工具\push_github.ps1 你的GitHub用户名 -RemoteName github   origin 已被 Gitee 占用时使用
 [CmdletBinding()]
@@ -8,7 +8,7 @@ param(
     [Parameter(Mandatory = $true, Position = 0)]
     [string]$User,
 
-    [string]$Repo = 'wheel-legged-bot',
+    [string]$Repo = 'lumi-balance-robot',
 
     [string]$RemoteName = 'origin',
 
