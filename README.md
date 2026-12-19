@@ -128,7 +128,7 @@ Select-String -Path docs/全文索引/*S3519*说明书*.txt -Pattern '使能'
 **换之前建议处理三件事**：
 
 1. **Git 已经装好、仓库已经初始化**。根目录就是一个 Git 仓库：代码、文档、硬件手册 PDF 已进库
-   （约 416 MB），3D 模型、视频、`01-参考项目/` 被 `.gitignore` 排除。日常命令、Gitee 首次推送和
+   （工作区约 412 MB，Git 打包后约 124 MB），3D 模型、视频、`01-参考项目/` 被 `.gitignore` 排除。日常命令、Gitee 首次推送和
    大文件备份见 [`docs/版本管理与备份.md`](docs/版本管理与备份.md)。
 2. **确认工具路径**。`04-工具/build.ps1` 会自动找 Keil（注册表 + `E:\app\keil5` 等常见路径）；
    `flash.ps1` 找的是 STM32CubeProgrammer 默认安装路径。换机器要改这两个脚本顶部的候选路径。
