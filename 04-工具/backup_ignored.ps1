@@ -26,9 +26,9 @@ try {
     $items = @(
         foreach ($rel in $list) {
             $full = Join-Path $root $rel
-            if (Test-Path -LiteralPath $full -PathType Leaf) {
-                $len = (Get-Item -LiteralPath $full).Length
-                [pscustomobject]@{ Path = $rel; MB = [math]::Round($len / 1MB, 2) }
+            $item = Get-Item -LiteralPath $full -Force -ErrorAction SilentlyContinue
+            if ($item -and -not $item.PSIsContainer -and $item.Length) {
+                [pscustomobject]@{ Path = $rel; MB = [math]::Round($item.Length / 1MB, 2) }
             }
         }
     )
