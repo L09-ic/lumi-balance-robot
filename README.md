@@ -133,8 +133,8 @@ Select-String -Path docs/全文索引/*S3519*说明书*.txt -Pattern '使能'
 **换之前建议处理三件事**：
 
 1. **Git 已经装好、仓库已经初始化**。根目录就是一个 Git 仓库：代码、文档、硬件手册 PDF 已进库
-   （工作区约 412 MB，Git 打包后约 124 MB），3D 模型、视频、`01-参考项目/` 被 `.gitignore` 排除。日常命令、Gitee 首次推送和
-   大文件备份见 [`docs/版本管理与备份.md`](docs/版本管理与备份.md)。
+   （工作区约 466 MB，Git 打包后约 149 MB），3D 模型、视频、`01-参考项目/` 被 `.gitignore` 排除。
+   日常命令、GitHub / Gitee 首次推送和大文件备份见 [`docs/版本管理与备份.md`](docs/版本管理与备份.md)。
 2. **确认工具路径**。`04-工具/build.ps1` 会自动找 Keil（注册表 + `E:\app\keil5` 等常见路径）；
    `flash.ps1` 找的是 STM32CubeProgrammer 默认安装路径。换机器要改这两个脚本顶部的候选路径。
 3. **注意中文路径**。整个工作区从根目录开始就是中文，个别工具（老版本 Node CLI、Java 工具）在
@@ -148,6 +148,8 @@ Select-String -Path docs/全文索引/*S3519*说明书*.txt -Pattern '使能'
 
 ## 6. 版本管理与备份
 
-- 仓库范围、日常 `git` 命令、Gitee 首次推送步骤：见 [`docs/版本管理与备份.md`](docs/版本管理与备份.md)。
+- 仓库范围、日常 `git` 命令、GitHub / Gitee 首次推送步骤：见 [`docs/版本管理与备份.md`](docs/版本管理与备份.md)。
 - 查哪些文件没进库：`.\04-工具\backup_ignored.ps1`。
-- 大文件（3D 模型、视频、参考项目）放网盘；Gitee 免费版**单仓库 500 MB、单文件 50 MB**。
+- 大文件（3D 模型、视频、参考项目）放网盘；GitHub 单文件 **100 MB**、Gitee 免费版**单仓库 500 MB、单文件 50 MB**。
+- 一键推送：GitHub 用 `.\04-工具\push_github.ps1 <用户名>`，Gitee 用
+  `.\04-工具\push_gitee.ps1 <用户名> -RemoteName gitee`。

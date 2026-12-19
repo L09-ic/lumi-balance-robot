@@ -85,7 +85,8 @@ CH3 **增量式**高度（松手保持）、偏航 **1.00→0.45 rad/s**。R3 �
 | 清理编译中间产物 | `.\04-工具\clean_build.ps1`（`-DryRun` 只统计） |
 | 烧写（ST-Link/SWD） | `.\04-工具\flash.ps1 can` / `bat` / `sbus`，或 `-Hex <路径>`；`-Probe` 只探测 |
 | 重建 PDF 全文索引 | `python 04-工具/pdf_index.py`（`--force` 全部重抽） |
-| 提交 / 推送 Gitee | `git add -A; git commit -m "..."`；首次 `.\04-工具\push_gitee.ps1 <Gitee用户名>` |
+| 提交 / 推送 GitHub | `git add -A; git commit -m "..."`；首次 `.\04-工具\push_github.ps1 <GitHub用户名>` |
+| 提交 / 推送 Gitee（可选镜像） | 首次 `.\04-工具\push_gitee.ps1 <Gitee用户名> -RemoteName gitee`；`git push gitee master` |
 | 查未进库的大文件 | `.\04-工具\backup_ignored.ps1` |
 
 - Keil MDK 5（ARM V5.43a）装在 `E:\app\keil5`，命令行入口 `E:\app\keil5\UV4\UV4.exe`。

@@ -1,13 +1,16 @@
-﻿# 把当前仓库推送到 Gitee（首次会自动添加 origin）
+﻿# 把当前仓库推送到 Gitee（首次会自动添加远端）
 # 用法：.\04-工具\push_gitee.ps1 你的Gitee用户名
 #       .\04-工具\push_gitee.ps1 你的Gitee用户名 -Repo wheel-legged-bot
-#       .\04-工具\push_gitee.ps1 你的Gitee用户名 -NoPush     只配置 origin，不推送
+#       .\04-工具\push_gitee.ps1 你的Gitee用户名 -NoPush     只配置远端，不推送
+#       .\04-工具\push_gitee.ps1 你的Gitee用户名 -RemoteName gitee   origin 已被 GitHub 占用时使用
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true, Position = 0)]
     [string]$User,
 
     [string]$Repo = 'wheel-legged-bot',
+
+    [string]$RemoteName = 'origin',
 
     [switch]$NoPush
 )
@@ -32,17 +35,17 @@ try {
 
     $url = "git@gitee.com:$User/$Repo.git"
     $remotes = @(& $gitExe remote)
-    if ($remotes -contains 'origin') {
-        & $gitExe remote set-url origin $url
+    if ($remotes -contains $RemoteName) {
+        & $gitExe remote set-url $RemoteName $url
     } else {
-        & $gitExe remote add origin $url
+        & $gitExe remote add $RemoteName $url
     }
-    "origin -> $url"
+    "$RemoteName -> $url"
 
     if ($NoPush) {
-        '已配置 origin，未推送（-NoPush）。'
+        "已配置远端，未推送（-NoPush）。"
     } else {
-        & $gitExe push -u origin master
+        & $gitExe push -u $RemoteName master
         '推送完成。'
     }
 } finally {
