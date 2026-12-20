@@ -15,11 +15,14 @@
 - 电源：**6S 锂电**（19.8 ~ 25.2 V）
 - 控制算法参考开源项目：`01-参考项目/wheel-legged-master`（达妙 DM-balance，含 VMC / EKF / PS2）
 
-当前阶段：**R30 定腿长平衡已基本平衡**（用户反馈）；**Full_Function_Demo R5**：常驻 **150 mm**、
-CH3 **增量式**高度（松手保持）、偏航 **1.00→0.45 rad/s**。R3 实机“被拉回/翻车”后 R4 关了全部 R30
-稳定项，实机一推就翻；R5 恢复 fixed_load/fixed_assist/still near_origin，只隔离位置 2.3×/trim
-（motion_used 后 x[2]=clip(path−iref,.40)、trim=0；纯零指令仍 R30 parity）。编译 0/0、主机 26/26、
-150 mm 包线 78 工况通过；**R5 实机待验证**。详见 `docs/项目现状与待办.md`。
+当前阶段：**R30 定腿长平衡已基本平衡**（用户反馈）；**Full_Function_Demo R8**：R5 运动基线（常驻
+**150 mm**、CH3 **增量式**高度、偏航 **1.00→0.45 rad/s**）+ **TinyF 前/后 ToF 避障提示**（UART7/PE7 前、
+USART10/PE2 后，115200 8N1；前方 1 m→10 cm 前端灯带绿→红、≤10 cm 红+蜂鸣；除 TRIPPED/LED_STOP
+外全状态提示，只上主控+5V 可测；**R8 修真正根因：实测置信度 100（3 位）/约 94 fps，R6/R7 按 0–62/2 位把
+真实帧全当坏帧丢掉**；`[TOF]` 看 `conf=100/frames≈94/s/bytes`；后方仅遥测）。
+R8 编译 0/0、主机 26/26、`verify_tof.py` 通过；**R8 未实机**。R5 运动部分仍待实机（R3 拉回/翻车 →
+R4 全关 R30 稳定项后一推就翻 → R5 恢复 fixed_load/fixed_assist/still near_origin，只隔离位置 2.3×/trim）。
+详见 `docs/项目现状与待办.md`。
 
 ## 2. 任务 → 先去哪找（优先查这张表）
 
@@ -31,6 +34,7 @@ CH3 **增量式**高度（松手保持）、偏航 **1.00→0.45 rad/s**。R3 �
 | 看电机是怎么发使能帧、怎么解析反馈的 | 上面同目录 `User/Devices/DM_Motor/dm4310_drv.c`、`User/Bsp/can_bsp.c` |
 | 改固件、加功能、做测试程序 | `03-固件工程/`（每个工程一份 README，先读再改） |
 | 全功能整合（R30 + 运动 + 灯带/电池/SBUS/蜂鸣器 + FreeRTOS） | `03-固件工程/Full_Function_Demo/README.md` |
+| TinyF 激光测距模组协议/供电/线序（R6–R8；UART7/USART10） | `02-硬件资料/传感器/TinyF激光测距模组/README.md`（UART7=PE7、USART10=PE2；115200 8N1） |
 | 测 SBUS 遥控器 / 看各通道数值 | `03-固件工程/SBUS_RC_Test/`（`tools/sbus_monitor.py` 图形界面；README 含协议、排错树） |
 | 结构件、装配、接线图、BOM、采购清单 | `01-参考项目/wheel-legged-master/硬件/{机加版,打印件版}/` |
 | 板子官方外设例程（ADC/IMU/WS2812/FDCAN/LCD…） | `02-硬件资料/主控板/DM-MC02/例程/CtrBoard-H7_*/` |
@@ -53,7 +57,8 @@ CH3 **增量式**高度（松手保持）、偏航 **1.00→0.45 rad/s**。R3 �
 │  └─ wheel-legged-master/   达妙开源轮足（机加版 + 打印件版，含固件、仿真、结构、BOM）
 ├─ 02-硬件资料/
 │  ├─ 主控板/DM-MC02/        说明书、原理图、管脚图、3D、官方例程
-│  └─ 电机/<型号>/           9 个型号，各自 说明书/2D图纸/3D模型/测试数据
+│  ├─ 电机/<型号>/           9 个型号，各自 说明书/2D图纸/3D模型/测试数据
+│  └─ 传感器/TinyF激光测距模组/  R6–R8 前后 ToF：规格书/协议/例程/3D 模型（从百度网盘搬入）
 ├─ 03-固件工程/
 │  ├─ CAN_Motor_Test/        CAN 接线 + 使能测试（只使能，不发运动指令）
 │  ├─ battery-ws2812-demo/   电源使能 + 三路 WS2812 + 6S 电量显示
@@ -75,6 +80,9 @@ CH3 **增量式**高度（松手保持）、偏航 **1.00→0.45 rad/s**。R3 �
 - **SBUS 遥控接收口 = PD02 = UART5_RX**（AF8），100000 bps / 8 数据位 / 偶校验 / 2 停止位；
   板载 SBUS 口引脚顺序 `S(信号) / 5V / GND`，5V 来自对外 5V（PC15 控制）。
   说明书正文写的 "PC02" 是笔误，原理图/管脚图/官方 DBUS 例程都是 PD02。
+- **R6–R8 ToF 串口**：**UART7 = PE7 RX（默认前方）**、**USART10 = PE2 RX（默认后方）**，115200 8N1；
+  TinyF 模组 TXD→PE7/PE2，模组要 **5V**（不是 3.3V），数据 3.3V LVTTL，GND 共地；固件只收不发。
+  官方 `CtrBoard-H7_ALL` 例程把 UART7/10 配成 921600 是给别的激光模组的；**TinyF 不支持 921600，默认 115200**。
 
 ## 5. 工具链与常用命令
 

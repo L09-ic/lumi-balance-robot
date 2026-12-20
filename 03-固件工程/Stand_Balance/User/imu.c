@@ -306,6 +306,9 @@ int imu_sample(Attitude *v)
     stationary_update(a,w,g2);
 #endif
     v->wx=w[0]-bias[0]; v->wy=w[1]-bias[1]; v->wz=w[2]-bias[2];
+#ifdef FIXED_R40
+    v->wz-=imu_diag.z_delta; /* same correction for attitude and yaw */
+#endif
     v->pitch=pitch; v->roll=roll;
     attitude_update(v,a,g2);
     pitch=v->pitch; roll=v->roll;

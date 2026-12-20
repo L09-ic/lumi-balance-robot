@@ -56,6 +56,33 @@ static int latched;
 static int rejected;
 static int attempting;
 static uint32_t retry_at;
+#ifdef FIXED_R40
+#include "fixed_yaw.h"
+static YawIdle yaw_idle;
+static float yaw_boot, yaw_sum;
+static unsigned yaw_pending;
+static struct {
+    unsigned begin, calibrated, cal_ms, stop_ms;
+    int boot_urad, used_urad;
+    unsigned hold_fault, hold_ms, post_fault, post_ms;
+} yaw_run;
+
+static void yaw_update(unsigned now, int low)
+{
+    float biases[3];
+    imu_bias(biases);
+    yaw_boot=biases[2];
+    if (!hot && low && (state==MONITOR || state==READY)) {
+        unsigned wheels=(driver[LW].seen && now-driver[LW].tick<100U ? 1U:0U)
+                       |(driver[RW].seen && now-driver[RW].tick<100U ? 2U:0U);
+        yaw_idle_sample(&yaw_idle,now,imu_diag.acc,imu_diag.gyro,yaw_boot,
+                        wheels,driver[LW].p,driver[RW].p);
+    } else yaw_idle.n=0;
+    /* Applied in imu_sample starting with the next tick, before attitude
+       estimation. The last accepted window always ends while CH6 is low. */
+    if (!hot && low && yaw_idle.valid) imu_diag.z_delta=yaw_idle.applied-yaw_boot;
+}
+#endif
 
 #ifdef FIXED_R10
 /* Last 10 seconds, retained across CH6 low until the next HOLD.
@@ -132,15 +159,85 @@ static void track_ripple(float ramp)
 #endif
 
 #ifdef FIXED_R30
+#ifdef FIXED_R40
+#ifndef FIXED_R39
+#error R40 requires R39
+#endif
+#define MOTION_REV "40"
+#elif defined(FIXED_R39)
+#ifndef FIXED_R38
+#error R39 requires R38
+#endif
+#define MOTION_REV "39"
+#elif defined(FIXED_R38)
+#define MOTION_REV "38"
+#elif defined(FIXED_R37)
+#define MOTION_REV "37"
+#elif defined(FIXED_R36)
+#define MOTION_REV "36"
+#elif defined(FIXED_R35)
+#define MOTION_REV "35"
+#elif defined(FIXED_R34)
+#define MOTION_REV "34"
+#elif defined(FIXED_R33)
+#define MOTION_REV "33"
+#elif defined(FIXED_R32)
+#define MOTION_REV "32"
+#elif defined(FIXED_R31)
+#define MOTION_REV "31"
+#else
+#define MOTION_REV "30"
+#endif
 /* Two minutes of 200 ms summaries alongside the last ten seconds
    of 40 ms snapshots. Only serialize once all drives confirm OFF. */
 #define TREND_SIZE 600U
 typedef struct {
     unsigned ms;
     int16_t path,lo,hi,speed_peak,pitch,theta,yaw,trim;
+#ifdef FIXED_R31
+    int16_t hub_mm[2],half_diff,sync;
+    uint8_t only[2];
+#ifdef FIXED_R40
+    int16_t raw_z; /* mean over 100 samples in 0.1 mrad/s, uses padding */
+#endif
+#endif
 } Trend;
 static Trend trend[TREND_SIZE];
 static unsigned trend_head,trend_stored,trend_pending,trend_ticks;
+
+#ifdef FIXED_R31
+static float sync_torque;
+static struct {
+    float previous[2],hub[2],window[2],half_diff,sync;
+    uint8_t only[2];
+} pair_log;
+
+/* Unwrap before decimation. This is rotor-derived distance, including
+   any gear play, not a ground contact measurement. Diagnostic only. */
+static void track_pair(float ramp)
+{
+    int i;
+    pair_log.half_diff+=0.5f*ramp*(torque[RW]-torque[LW]);
+    pair_log.sync+=ramp*sync_torque;
+    for (i=0;i<2;i++) {
+        int w=3*i+2;
+        float d=sample.pos[w]-pair_log.previous[i];
+        pair_log.previous[i]=sample.pos[w];
+        if (d>12.5f) d-=25.f;
+        if (d< -12.5f) d+=25.f;
+        d/=HUB_MECH_GR;
+        if (fabsf(d-DT*sample.vel[w])>=0.002f) d=DT*sample.vel[w];
+        pair_log.hub[i]+=0.068f*d;
+        pair_log.window[i]+=0.068f*d;
+    }
+    if (!decimation) {
+        int l=fabsf(pair_log.window[0])>0.0005f;
+        int r=fabsf(pair_log.window[1])>0.0005f;
+        if (l!=r) pair_log.only[r]++;
+        pair_log.window[0]=pair_log.window[1]=0.f;
+    }
+}
+#endif
 
 static void track_trend(void)
 {
@@ -153,6 +250,9 @@ static void track_trend(void)
     if (bal.path<lo) lo=bal.path;
     if (bal.path>hi) hi=bal.path;
     if (fabsf(bal.speed)>fabsf(peak_speed)) peak_speed=bal.speed;
+#ifdef FIXED_R40
+    yaw_sum+=imu_diag.gyro[2];
+#endif
     if (++trend_ticks<100U) return;
     trend_ticks=0;
     m=&trend[trend_head];
@@ -163,10 +263,142 @@ static void track_trend(void)
     m->pitch=milli(sample.imu.pitch);
     m->theta=milli(0.5f*(bal.tilt[0]+bal.tilt[1]));
     m->yaw=milli(bal.yaw);
+#ifdef FIXED_R40
+    {
+        float z=yaw_sum*100.f;
+        m->raw_z=(int16_t)(z>32767.f ? 32767.f : z< -32767.f ? -32767.f :
+                           z+(z<0.f ? -0.5f : 0.5f));
+        yaw_sum=0.f;
+    }
+#endif
     m->trim=milli(bal.trim);
+#ifdef FIXED_R31
+    m->hub_mm[0]=milli(pair_log.hub[0]);
+    m->hub_mm[1]=milli(pair_log.hub[1]);
+    m->half_diff=milli(pair_log.half_diff*0.01f);
+    m->sync=milli(pair_log.sync*0.01f);
+    m->only[0]=pair_log.only[0]; m->only[1]=pair_log.only[1];
+    pair_log.half_diff=pair_log.sync=0.f;
+    pair_log.only[0]=pair_log.only[1]=0;
+#endif
     trend_head=(trend_head+1U)%TREND_SIZE;
     if (trend_stored<TREND_SIZE) trend_stored++;
     trend_pending=trend_stored;
+}
+#endif
+
+#ifdef FIXED_R35
+/* Per successful CAN command, last 10 s at 500 Hz. No formatting or
+   clearing the large buffer on the control path. Commands are physical
+   wheel-side values, before MIT quantization. Q follows the matching R and T records. */
+#define TRACE_SIZE 5000U
+typedef struct {
+    unsigned ms;
+    int16_t pitch,wy,path,speed,wl,wr;
+    int16_t lqr,yaw,comp,al,ar,dl,dr,sync;
+    int16_t tl,tr,fl,fr,weight,ramp;
+#ifdef FIXED_R36
+    int16_t transfer_request,transfer;
+#endif
+#ifdef FIXED_R37
+    int16_t pair_cut[2];
+#endif
+} TorqueTrace;
+static TorqueTrace torque_trace[TRACE_SIZE];
+static unsigned trace_head,trace_stored,trace_pending;
+#ifdef FIXED_R39
+/* First 4 seconds, every eighth control tick. Leave the 2 ms ring intact. */
+#define START_ROWS 250U
+typedef struct {
+    TorqueTrace q;
+    int16_t theta,trim,yaw,early_speed;
+} StartRecord;
+static StartRecord start_log[START_ROWS];
+static unsigned start_stored,start_pending;
+#endif
+
+static void record_trace(float ramp)
+{
+    TorqueTrace *t=&torque_trace[trace_head];
+    t->ms=elapsed;
+    t->pitch=milli(sample.imu.pitch); t->wy=milli(sample.imu.wy);
+    t->path=milli(bal.path); t->speed=milli(bal.speed);
+    t->wl=milli(sample.vel[LW]); t->wr=milli(sample.vel[RW]);
+    t->lqr=milli(bal.trace_lqr); t->yaw=milli(bal.trace_yaw);
+    t->comp=milli(bal.compensation);
+    t->al=milli(bal.assist[0]); t->ar=milli(bal.assist[1]);
+    t->dl=milli(bal.trace_damping[0]); t->dr=milli(bal.trace_damping[1]);
+    t->sync=milli(sync_torque);
+    t->tl=milli(torque[LW]*ramp); t->tr=milli(torque[RW]*ramp);
+    t->fl=(int16_t)(milli((driver[LW].tq*(2.f/4095)-1.f)*driver[LW].tmax)/hub_scale(LW));
+    t->fr=(int16_t)(milli((1.f-driver[RW].tq*(2.f/4095))*driver[RW].tmax)/hub_scale(RW));
+    t->weight=milli(bal.near_origin); t->ramp=milli(ramp);
+#ifdef FIXED_R36
+    t->transfer_request=milli(bal.transfer_request);
+    t->transfer=milli(bal.transfer);
+#endif
+#ifdef FIXED_R37
+    t->pair_cut[0]=milli(bal.pair_cut[0]);
+    t->pair_cut[1]=milli(bal.pair_cut[1]);
+#endif
+#ifdef FIXED_R39
+    if (start_stored<START_ROWS && (trace_stored%8U)==0U) {
+        StartRecord *s=&start_log[start_stored++];
+        s->q=*t;
+        s->theta=milli(0.5f*(bal.tilt[0]+bal.tilt[1]));
+        s->trim=milli(bal.trim);
+        s->yaw=milli(bal.yaw);
+        s->early_speed=milli(bal.early_speed);
+        start_pending=start_stored;
+    }
+#endif
+    if (++trace_head==TRACE_SIZE) trace_head=0;
+    if (trace_stored<TRACE_SIZE) trace_stored++;
+    trace_pending=trace_stored;
+}
+
+#ifdef FIXED_R39
+static void replay_start(void)
+{
+    const StartRecord *s=&start_log[start_stored-start_pending];
+    const TorqueTrace *t=&s->q;
+    snprintf(report,sizeof(report),
+        "S" MOTION_REV ",%u,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d"
+        ",%d,%d,%d,%d,%d,%d,%d,%d\r\n",
+        t->ms,t->pitch,t->wy,t->path,t->speed,t->wl,t->wr,
+        t->lqr,t->yaw,t->comp,t->al,t->ar,t->dl,t->dr,t->sync,
+        t->tl,t->tr,t->fl,t->fr,t->weight,t->ramp,
+        t->transfer_request,t->transfer,t->pair_cut[0],t->pair_cut[1],
+        s->theta,s->trim,s->yaw,s->early_speed);
+    cursor=0;
+    start_pending--;
+}
+#endif
+
+static void replay_trace(void)
+{
+    const TorqueTrace *t=&torque_trace[(trace_head+TRACE_SIZE-trace_pending)%TRACE_SIZE];
+    snprintf(report,sizeof(report),
+        "Q" MOTION_REV ",%u,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d"
+#ifdef FIXED_R36
+        ",%d,%d"
+#endif
+#ifdef FIXED_R37
+        ",%d,%d"
+#endif
+        "\r\n",
+        t->ms,t->pitch,t->wy,t->path,t->speed,t->wl,t->wr,
+        t->lqr,t->yaw,t->comp,t->al,t->ar,t->dl,t->dr,t->sync,
+        t->tl,t->tr,t->fl,t->fr,t->weight,t->ramp
+#ifdef FIXED_R36
+        ,t->transfer_request,t->transfer
+#endif
+#ifdef FIXED_R37
+        ,t->pair_cut[0],t->pair_cut[1]
+#endif
+        );
+    cursor=0;
+    trace_pending--;
 }
 #endif
 
@@ -176,6 +408,12 @@ static void record_motion(float ramp)
 #ifdef FIXED_R27
     int i;
     track_ripple(ramp);
+#ifdef FIXED_R31
+    track_pair(ramp);
+#ifdef FIXED_R35
+    record_trace(ramp);
+#endif
+#endif
 #ifdef FIXED_R30
     track_trend();
 #endif
@@ -228,13 +466,42 @@ static void replay_motion(void)
     if (hot || off_mask!=63U || report[cursor]) return;
     if (!history_pending) {
 #ifdef FIXED_R30
+#ifdef FIXED_R40
+        if (yaw_pending) {
+            snprintf(report,sizeof(report),
+                     "Y" MOTION_REV ",%u,%u,%u,%u,%d,%d,%u,%u,%u,%u\r\n",
+                     yaw_run.begin,yaw_run.calibrated,yaw_run.cal_ms,yaw_run.stop_ms,
+                     yaw_run.boot_urad,yaw_run.used_urad,yaw_run.hold_fault,
+                     yaw_run.hold_ms,yaw_run.post_fault,yaw_run.post_ms);
+            cursor=0;
+            yaw_pending=0;
+            return;
+        }
+#endif
         if (trend_pending) {
             const Trend *t=&trend[(trend_head+TREND_SIZE-trend_pending)%TREND_SIZE];
-            snprintf(report,sizeof(report),"T30,%u,%d,%d,%d,%d,%d,%d,%d,%d\r\n",
+#ifdef FIXED_R40
+            snprintf(report,sizeof(report),"T" MOTION_REV ",%u,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\r\n",
+                     t->ms,t->path,t->lo,t->hi,t->speed_peak,t->pitch,t->theta,t->yaw,t->trim,
+                     t->hub_mm[0],t->hub_mm[1],t->half_diff,t->sync,t->only[0],t->only[1],
+                     t->raw_z*100,t->raw_z*100-yaw_run.used_urad,t->hub_mm[1]-t->hub_mm[0]);
+#elif defined(FIXED_R31)
+            snprintf(report,sizeof(report),"T" MOTION_REV ",%u,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\r\n",
+                     t->ms,t->path,t->lo,t->hi,t->speed_peak,t->pitch,t->theta,t->yaw,t->trim,
+                     t->hub_mm[0],t->hub_mm[1],t->half_diff,t->sync,t->only[0],t->only[1]);
+#else
+            snprintf(report,sizeof(report),"T" MOTION_REV ",%u,%d,%d,%d,%d,%d,%d,%d,%d\r\n",
                      t->ms,t->path,t->lo,t->hi,t->speed_peak,t->pitch,t->theta,t->yaw,t->trim);
+#endif
             cursor=0;
             trend_pending--;
         }
+#ifdef FIXED_R35
+#ifdef FIXED_R39
+        else if (start_pending) replay_start();
+#endif
+        else if (trace_pending) replay_trace();
+#endif
 #endif
         return;
     }
@@ -243,7 +510,7 @@ static void replay_motion(void)
 #ifdef FIXED_R27
     snprintf(report,sizeof(report),
 #ifdef FIXED_R30
-        "R30,"
+        "R" MOTION_REV ","
 #elif defined(FIXED_R29)
         "R29,"
 #elif defined(FIXED_R28)
@@ -314,6 +581,13 @@ static void stop(const char *why, uint32_t now)
 {
     /* Only a still-held HIGH request may auto-retry a failed enable.
        CH6 low, SBUS loss or an emergency stop must go through a low first. */
+#ifdef FIXED_R40
+    yaw_idle.n=0;
+    if (state==HOLD) {
+        yaw_run.stop_ms=now-yaw_run.begin;
+        yaw_pending=1;
+    }
+#endif
     soft_trip=(state==ENABLING)&&!kill&&arm_switch==RC_HIGH;
     if (!soft_trip) attempting=0;
     rejected=0;
@@ -496,7 +770,11 @@ static void telemetry(uint32_t now)
     if (i%3==2 && hubs_pending() && problem && !strcmp(problem,"FEEDBACK"))
         problem="PENDING";
     snprintf(report,sizeof(report),
-        "%s %s ch%d=%u link=%d P/R=%d,%d q=%d,%d,%d,%d W=%d,%d OC10=%d,%d v=%d x=%d "
+        "%s %s ch%d=%u link=%d "
+#ifdef FIXED_R32
+        "R" MOTION_REV " "
+#endif
+        "P/R=%d,%d q=%d,%d,%d,%d W=%d,%d OC10=%d,%d v=%d x=%d "
         "hubPending=%d lastOff=%02X/%02X ms=%u peakPR10=%d,%d err10=%d pathPk=%d hipPk=%d wheelPk=%d | %s %s age=%lu err=%u T=%u mode=%lu fw=%lu to=%lu map=%d,%d,%d Gr1e5=%ld,%ld\r\n",
         labels[state],reason,ARM_CHANNEL,channel,arm_switch!=RC_LOST,
         (int)(s->imu.pitch*10/DEG),(int)(s->imu.roll*10/DEG),
@@ -582,7 +860,22 @@ static void step(uint32_t now)
 #ifdef FIXED_R10
     imu_diag.balancing=(state==HOLD);
 #endif
-    if (!imu_sample(&sample.imu)) { stop("IMU",now); return; }
+    if (!imu_sample(&sample.imu)) {
+#ifdef FIXED_R40
+        if (state==HOLD && !yaw_run.hold_fault) {
+            yaw_run.hold_fault=imu_diag.fault;
+            yaw_run.hold_ms=now-yaw_run.begin;
+        } else if (!hot && yaw_run.stop_ms && !yaw_run.post_fault) {
+            yaw_run.post_fault=imu_diag.fault;
+            yaw_run.post_ms=now-yaw_run.begin;
+            yaw_pending=1; /* refresh an already streamed summary */
+        }
+#endif
+        stop("IMU",now); return;
+    }
+#ifdef FIXED_R40
+    yaw_update(now,low);
+#endif
     if (hot && (kill || HAL_GetTick()-now>=2U)) {
         stop(kill?"STOP":"LATE",now); return;
     }
@@ -638,8 +931,19 @@ static void step(uint32_t now)
         memset(&bal,0,sizeof(bal));
 #ifdef FIXED_R10
         head=stored=history_pending=0;
+#ifdef FIXED_R35
+        trace_head=trace_stored=trace_pending=0;
+#ifdef FIXED_R39
+        start_stored=start_pending=0;
+#endif
+#endif
 #ifdef FIXED_R30
         trend_head=trend_stored=trend_pending=trend_ticks=0;
+#ifdef FIXED_R31
+        memset(&pair_log,0,sizeof(pair_log));
+        pair_log.previous[0]=sample.pos[LW];
+        pair_log.previous[1]=sample.pos[RW];
+#endif
 #endif
 #ifdef FIXED_R27
         memset(ripple,0,sizeof(ripple));
@@ -650,6 +954,16 @@ static void step(uint32_t now)
 #ifdef FIXED_R11
         no_response[0]=no_response[1]=0;
 #endif
+#endif
+#ifdef FIXED_R40
+        memset(&yaw_run,0,sizeof(yaw_run));
+        yaw_run.begin=now;
+        yaw_run.calibrated=yaw_idle.valid;
+        yaw_run.cal_ms=yaw_idle.accepted_ms;
+        yaw_run.boot_urad=(int)(yaw_boot*1.e6f);
+        yaw_run.used_urad=(int)((yaw_idle.valid?yaw_idle.applied:yaw_boot)*1.e6f);
+        yaw_pending=0;
+        yaw_sum=0.f;
 #endif
         started=now; state=HOLD; indicator=LED_HOLD; reason="STAND"; cycles=0;
         attempting=0;
@@ -664,6 +978,9 @@ static void step(uint32_t now)
     if (!balance_step(&bal,&sample,torque,0)) { stop_at_limit("LIMIT",now); return; }
 #ifdef FIXED_R27
     fixed_assist(&bal,&sample,torque);
+#ifdef FIXED_R31
+    sync_torque=fixed_sync(&bal,&sample,torque);
+#endif
 #else
 #if defined(FIXED_R13) || defined(FIXED_R14) || defined(FIXED_R15) || defined(FIXED_R16) || defined(FIXED_R17)
     {
@@ -798,7 +1115,10 @@ void stand_run(void)
     HAL_Delay(30); /* external 5 V has settled before the first PWM frame */
     lights_show(LED_WAIT,RC_LOST,HAL_GetTick());
 #ifdef FIXED_FAST
-#if defined(FIXED_R30)
+#if defined(FIXED_R31)
+    printf("FIXED FAST R" MOTION_REV ": hold still ~0.2 s for %u-sample IMU cal. CH%d LOW=ready, HIGH=run, LOW=stop.\r\n",
+           (unsigned)CAL_FAST_SAMPLES,ARM_CHANNEL);
+#elif defined(FIXED_R30)
     printf("FIXED FAST R30: hold still ~0.2 s for %u-sample IMU cal. CH%d LOW=ready, HIGH=run, LOW=stop.\r\n",
            (unsigned)CAL_FAST_SAMPLES,ARM_CHANNEL);
 #elif defined(FIXED_R29)

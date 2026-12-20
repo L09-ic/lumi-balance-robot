@@ -1,7 +1,44 @@
-# Full_Function_Demo · R30 平衡 + 行驶/转向/腿长 + 灯带/电池/SBUS/蜂鸣器（FreeRTOS）
+# Full_Function_Demo · R30 平衡 + 行驶/转向/腿长 + ToF 避障提示 + 灯带/电池/SBUS/蜂鸣器（FreeRTOS）
 
-[下载 R5 HEX](R5_Build/Full_Function_Demo/Full_Function_Demo.hex) · [R5 构建日志](R5_Build/R5.log) · [R30 基线](../Fixed_Balance/README.md) · 旧版：R4 [HEX](R4_Build/Full_Function_Demo/Full_Function_Demo.hex) / [日志](R4_Build/R4.log)、R3 [HEX](R3_Build/Full_Function_Demo/Full_Function_Demo.hex) / [日志](R3_Build/R3.log)、R2 [HEX](R2_Build/Full_Function_Demo/Full_Function_Demo.hex) / [日志](R2_Build/R2.log)、R1 [HEX](R1_Build/Full_Function_Demo/Full_Function_Demo.hex) / [日志](R1_Build/R1.log)
+[下载 R8 HEX](R8_Build/Full_Function_Demo/Full_Function_Demo.hex) · [R8 构建日志](R8_Build/R8.log) · [R30 基线](../Fixed_Balance/README.md) · 旧版：R7 [HEX](R7_Build/Full_Function_Demo/Full_Function_Demo.hex) / [日志](R7_Build/R7.log)、R6 [HEX](R6_Build/Full_Function_Demo/Full_Function_Demo.hex) / [日志](R6_Build/R6.log)、R5 [HEX](R5_Build/Full_Function_Demo/Full_Function_Demo.hex) / [日志](R5_Build/R5.log)、R4 [HEX](R4_Build/Full_Function_Demo/Full_Function_Demo.hex) / [日志](R4_Build/R4.log)、R3 [HEX](R3_Build/Full_Function_Demo/Full_Function_Demo.hex) / [日志](R3_Build/R3.log)、R2 [HEX](R2_Build/Full_Function_Demo/Full_Function_Demo.hex) / [日志](R2_Build/R2.log)、R1 [HEX](R1_Build/Full_Function_Demo/Full_Function_Demo.hex) / [日志](R1_Build/R1.log)
 
+> **R8（2026-12-21 找到真正根因）：接受实测的置信度 100 / 3 位 ASCII**
+> - 对照用户此前 **`session-7cbe80f1…` 的实机测试程序 / `dm-mc02-laser-test`** 记录：两颗 TinyF 在
+>   **UART7=PE7、USART10=PE2、115200 8N1、PC15 5V** 下均已通过，输出如 **` 299, 100`**，
+>   帧率约 **94 fps**。**实测置信度固定为 100（3 位数字）**，而手册写 0–62（1–2 位）。
+> - R6/R7 的解析器按手册把置信度限制为 **≤62 且最长 2 位**，于是把每一帧真实数据都当坏帧丢掉
+>   （`bytes` 增长、`bad` 增长、`frames=0`）→ 所以灯带/蜂鸣器永远不触发；这才是“没反应”的**根本原因**。
+> - **R8 修改**：`TOF_CONF_MAX = 100`，置信度支持 **1–3 位**；`verify_tof.py` 增加真实帧 ` 299, 100`
+>   及 `4500, 100` / `63` 接受、`101` 拒绝用例。R7 的“除 TRIPPED/LED_STOP 外全状态提示”、`bytes=` 遥测保留。
+> - 编译 **0 错误 0 警告**；`verify_tof.py`、`verify_full_state` **26/26** 通过；**R8 尚未实车**。
+>
+> **R7（2026-12-21 实机反馈“R6 没反应”后）修复：ToF 提示不再依赖 READY/HOLD**
+> - **R6 的问题**：提示只在 READY/HOLD 生效；但 READY 需要 SBUS 在线 + 六电机被动 CAN 反馈（`motors && low`）。
+>   按 R6 测试步骤**断开六电机总开关/SBUS 没开**时，状态一直停在 `MONITOR`（黄灯），所以 ToF 即使收到数据，
+>   灯带/蜂鸣器也不会响应——这是 R6 的状态门控设计错误，不是 ToF 没工作。
+> - **R7 行为**：**除 `TRIPPED`/`LED_STOP` 外，任何状态（MONITOR 黄、READY 蓝、HOLD 绿、ENABLING）** 前方障碍
+>   都显示绿→红渐变并按 ≤10 cm 蜂鸣。因此**只给主控 + 模组 5V（不用开遥控、不用合六电机动力）** 就能测试；
+>   只有真正停机/故障（红灯）时抑制提示。阈值/渐变/蜂鸣与 R6 相同（1 m→10 cm 渐变，≤10 cm 红+蜂鸣，>12 cm 解除）。
+> - **诊断增强**：开机横幅改为 `FULL_FUNCTION_DEMO R7 | ... + ToF ...`，并打印
+>   `TOF: front=UART7/PE7 rear=USART10/PE2 115200 8N1; warning in all states except TRIPPED/STOP`；
+>   `[TOF]` 每秒行增加 **`bytes=` 原始收字节数**：`bytes=0` 表示引脚完全没收到信号（供电/接线/UART 配置），
+>   `bytes` 增长但 `frames=0` 多半是波特率/协议/前后通道问题。
+> - 编译 **0 错误 0 警告**；`verify_tof.py`、`verify_full_state` **26/26** 通过；**R7 尚未实车**。
+>
+> **R6（2026-12-21）新增：TinyF 前/后 ToF 激光测距避障提示**
+> - **串口**：UART7（`PE7` RX，默认**前方**）、USART10（`PE2` RX，默认**后方**），115200 8N1；
+>   模组输出 ASCII `" DDDD, CC\n"`（mm / 置信度），详见 [TinyF 资料与接线](../../02-硬件资料/传感器/TinyF激光测距模组/README.md)。
+> - **前端灯带提示**（R7 起除 STOP 外全部状态）：前方距离 <1000 mm 起，PA00/PA02 两条 30 颗灯带从**绿**
+>   （≥1000 mm）随距离线性渐变到**红**（≤100 mm，覆盖 7–10 cm）；传感器离线/低置信度/非警告状态保持原状态色。
+> - **蜂鸣器**：前方 ≤100 mm 时 3 kHz 脉冲（80 ms 响 / 120 ms 停）；≤70 mm 加速为 45/55 ms；
+>   距离回到 >120 mm 才解除（20 mm 回差）；R6 仅 READY/HOLD，R7 已修为除 STOP 外均提示。
+> - **默认 UART7=前、USART10=后**；前方警告默认驱动 **PA00 + PA02 两条灯带**（`TOF_FRONT_LED_MASK=0x03`）；
+>   如果只有一条在车头，改 `tof_config.h` 为 0x01/0x02。**只上主控 + 模组 5V 就能测**，无需遥控/起控/合电机动力。
+> - 后方 USART10 同样解析并打印在 `[TOF]` 遥测里；当前**不驱动**后方灯带/蜂鸣器（预留给后续）。
+> - 新增 `User/tof.c`、`tof.h`、`tof_protocol.c/h`、`tof_config.h`，UART7/USART10 中断；编译 **0 错误 0 警告**；
+>   新增 `verify_tof.py` 通过；原有 `verify_full_state` **26/26**、`verify_full_control`、`verify_motion_cmd` 通过；
+>   **R6 已被 R7 取代**（状态门控导致“没反应”）。
+>
 > **R5（2026-12-18 实机反馈“R4 一推就翻车”后）改动：折中**
 > R4 把 R30 的 `fixed_load` / `fixed_assist` / `near_origin` 全部关掉是**错的**：R30 的实机平衡
 > 正依赖这些稳定项；R4 一推杆就翻车、无法移动。R5 恢复它们（行驶中 `fixed_load` 补偿、
@@ -51,14 +88,15 @@
 | 前后移动 | CH2 摇杆 → 速度给定，**限幅 ±3.0 m/s**，加速度斜坡 0.60 m/s²（可改） |
 | 左转 / 右转 | CH4 摇杆 → 偏航角速度给定，**速度相关限幅 1.00（静止）→0.45（3 m/s）rad/s**（0.5→0.90、1.0→0.80、1.5→0.70、2.0→0.60、2.5→0.50），斜率 2.2 rad/s²；`yawref` 积分 + 偏航 PD |
 | 腿长伸长 / 缩短 | CH3 **增量式**高度：杆量是高度变化速率（满杆 0.07 m/s），松手保持；HOLD 起始/静止 **150 mm**；静止 105–160 mm，运动 120–160 mm；`solve()` 几何窗口 98–165 mm |
+| **ToF 避障提示（R8）** | 前 UART7 / 后 USART10 各接 TinyF（115200 8N1，ASCII `" DDDD, CC\n"`，**实测置信度 100/3 位**）；前方 <1 m 时前端灯带绿→红渐变，≤10 cm 纯红 + 蜂鸣器脉冲（≤7 cm 加速），>12 cm 解除；**除 TRIPPED/LED_STOP 外全部状态生效**，只上主控+模组 5V 即可测；后方仅遥测 |
 | 电池采样与电量显示 | PC04 / ADC1_INP4（11:1 分压），6S OCV 曲线；PE09 33 颗 WS2812 电量条（20% 亮度、方向翻转、滞回、低电闪烁） |
-| 两条 30 颗灯带 | PA00 / PA02（TIM2_CH1/CH3）：READY 蓝色（保留原氛围灯效果），CAL/等待黄、HOLD 绿、STOP 红；状态变化连发 3 帧 |
+| 两条 30 颗灯带 | PA00 / PA02（TIM2_CH1/CH3）：READY 蓝色（保留原氛围灯效果），CAL/等待黄、HOLD 绿、STOP 红；R7/R8 起除 STOP 外，前方有障碍时按 ToF 距离绿→红渐变（默认两条都变，`TOF_FRONT_LED_MASK` 可只选一条）；状态/颜色变化连发 3 帧 |
 | 对外 5V | PC15 高电平使能（U10 DCDC），与原 battery demo 一致 |
 | SBUS 遥控 | PD02 / UART5，100000 8E2；CH6 启停、CH2/CH4/CH3 运动、CH9 VRA 调光；失联/失控/掉帧停机 |
 | 大功率 LED 模块 | PE13 软件 PWM 250 Hz（TIM6 25 kHz 时基），VRA 最小灭、最大最亮，100 ms 失控熄灭 |
-| 板载蜂鸣器 | PB15 / TIM12_CH2，三声上行短哔 2000/3000/4000 Hz（约 0.7 s），IMU 校准完成后播放 |
+| 板载蜂鸣器 | PB15 / TIM12_CH2，三声上行短哔 2000/3000/4000 Hz（约 0.7 s），IMU 校准完成后播放；R6 起前方 ≤10 cm 时 3 kHz 脉冲（80/120 ms，≤7 cm 45/55 ms） |
 | RTOS | FreeRTOS V10.3.1：500 Hz 控制任务由 TIM15 二值信号量节拍驱动；遥测/电池/灯带独立任务；USART1 环形缓冲 + 独立发送任务 |
-| 遥测 / 回放 | 保留 R30/T30 停机回放格式（`fixed_capture.py` 可解析），另增 `[BAT]/[ERR]/[RC]/[MOT]` 每秒诊断行 |
+| 遥测 / 回放 | 保留 R30/T30 停机回放格式（`fixed_capture.py` 可解析），另增 `[BAT]/[ERR]/[RC]/[MOT]/[TOF]` 每秒诊断行 |
 
 ## 2. 硬件连接
 
@@ -72,6 +110,8 @@
 | BMI088 | SPI2，PB13/PC1/PC2_C，片选 PC0/PC3（与 R30 相同） |
 | 调试串口 | USART1：PA9=TX、PA10=RX，115200 8N1；PA10 可接单字符 `!` 急停 |
 | SBUS 接收机 | PD02 / UART5_RX（AF8），100000 8E2；板载 SBUS 口 S/5V/GND，5V 来自对外 5V |
+| **前方 ToF（TinyF）** | **UART7_RX = PE7（AF7）** ← 模组 TXD；模组 RXD/PE8 可不接；115200 8N1；模组 5V/GND 与主控共地；默认 `UART7=前` |
+| **后方 ToF（TinyF）** | **USART10_RX = PE2（AF4）** ← 模组 TXD；模组 RXD/PE3 可不接；115200 8N1；模组 5V/GND 与主控共地；默认 `USART10=后` |
 | 电池采样 | PC04 / ADC1_INP4；R86=100k、R87=10k，11:1；6S |
 | 电量灯带 | PE09 / TIM1_CH1，33 颗 WS2812，20% 亮度，5V 取自 PE09 同一行排针 |
 | 状态/氛围灯带 | PA00 / TIM2_CH1、PA02 / TIM2_CH3，各 30 颗 WS2812，30% 亮度，5V 取自对应行排针 |
@@ -80,6 +120,13 @@
 
 > 只插 USB 时对外 5V 不工作，灯带/接收机不亮是正常的。灯带 5V 短路会拉死 U10；
 > 参考 `battery-ws2812-demo/README.md` 的电源排查和 `docs/硬件速查.md`。
+>
+> **R6 ToF 接线要点**：TinyF 模组需 **5V（4–5.6 V，约 25 mA）**，不是 3.3 V；数据为 **3.3 V LVTTL**，
+> 只需把模组 **TXD → PE7（UART7_RX）/ PE2（USART10_RX）**、5V、GND 接好（共地）；模组 RXD 用于改参数，
+> 固件不收发配置、只接收测量帧。**上电默认 115200 8N1**（TinyF 不支持 921600；板卡官方 ALL 例程里的
+> 921600 是给别的激光模组的，别照抄）。完整资料/协议/线序见
+> [`02-硬件资料/传感器/TinyF激光测距模组/README.md`](../../02-硬件资料/传感器/TinyF激光测距模组/README.md)。
+> 默认 `UART7=前方、USART10=后方`，接反改 `User/tof_config.h` 的 `TOF_UART7_IS_FRONT`。
 
 ## 3. 遥控器通道
 
@@ -187,6 +234,33 @@
 - 看门狗：IWDG ~125 ms（RLR=999，LSI/4），仅由 500 Hz 控制任务踢；若控制任务被长时间阻塞/饿死会复位。
   复位后 `watchdog_reset` 锁存，必须重新上电确认，不会自动使能。
 
+### 4.4 ToF 避障提示（R6）
+
+- **只提示，不参与控制**：ToF 距离不会改变速度/转向/腿长给定，也不会触发停机；避障仍由操作者完成。
+- **输入**：UART7（前）/USART10（后）逐字节中断接收，按 115200 8N1、ASCII `" DDDD, CC\n"` 解析；
+  距离 20–4500 mm、**置信度 0–100（1–3 位 ASCII）** 才更新（手册写 0–62，但实测本批模组固定输出 **100**、
+  约 **94 fps**，见 §8.2.5）；`confidence < TOF_CONF_MIN（默认1）` 视为不可用；
+  200 ms 收不到有效帧判离线（`online/valid=0`），不会继续报旧距离的警。
+- **前端灯带渐变**（默认作用在 PA00 + PA02 两条 30 颗灯带）：
+  - **R7/R8 起除 `TRIPPED`/`LED_STOP` 外全部状态启用**（MONITOR 黄、READY 蓝、HOLD 绿、ENABLING 都行）；
+    不需要遥控在线或六电机上电反馈，只上主控 + 模组 5V 即可测试；
+  - 距离 `>= TOF_FRONT_WARN_FAR_MM`（1000 mm）：正常状态色（HOLD 绿 / READY 蓝）；
+  - `1000 → 100 mm`：RGB 线性插值，绿 `(0,255,0)` → 黄 → 红 `(255,0,0)`；
+  - `<= 100 mm`：纯红（即 7–10 cm 区和更近均为红色）；`TOF_FRONT_WARN_NEAR_MM=100`；
+  - 传感器离线/低置信度/`TRIPPED`/`LED_STOP`：回到原状态色；颜色每次变化连发 3 帧（4 ms 间隔）。
+  - 灯带仍是 30% 亮度（`AMBIENT_LED_BRIGHTNESS`），红/绿由 WS2812 驱动统一缩放。
+- **蜂鸣器提示**（R7/R8 起除 `TRIPPED`/`LED_STOP` 外全部状态）：
+  - `<= TOF_FRONT_ALERT_ENTER_MM`（100 mm）进入提示，`> TOF_FRONT_ALERT_EXIT_MM`（120 mm）退出（20 mm 回差）；
+  - 100–120 mm 区间内若已进入提示则继续；`<= 70 mm` 节奏加快：
+    默认 3 kHz、响 80 ms / 停 120 ms；`<=70 mm` 响 45 ms / 停 55 ms；
+  - 由 AuxTask 每 10 ms 调用 `Tof_UpdateAlert(stand_tof_alert_enabled(), ...)` 驱动，非阻塞；进入
+    `TRIPPED`/`LED_STOP` 或传感器失效时立即关蜂鸣器。
+  - 与启动三声上行短哔（`Buzzer_PlayStartup`，在任务启动前）互不冲突。
+- **后方**：USART10 同样解析，`[TOF]` 遥测中显示 `rear=...`；当前**不驱动任何灯带或蜂鸣器**（后续可接后方提示）。
+- **可调项**（`User/tof_config.h`）：`TOF_UART7_IS_FRONT`、`TOF_FRONT_WARN_FAR_MM/NEAR_MM`、
+  `TOF_FRONT_ALERT_ENTER_MM/EXIT_MM`、`TOF_FRONT_LED_MASK`、蜂鸣频率/节奏、`TOF_UART_BAUD`。
+  默认远端 1 m 是工程取值（需求只给了 7–10 cm 最近端）；要更早/更晚提示直接改 `TOF_FRONT_WARN_FAR_MM`。
+
 ## 5. FreeRTOS 架构
 
 ### 5.1 任务
@@ -195,7 +269,7 @@
 |---|---:|---|---|
 | `ctrl`（ControlTask） | 5（最高） | TIM15 二值信号量，500 Hz / 2 ms | R30 状态机、IMU、CAN 轮询、平衡/运动控制、电机指令、SBUS 启停/摇杆读取、状态灯、R30 回放、看门狗 |
 | `log`（TelemetryTask） | 4 | USART1 环形缓冲有数据时唤醒 | 非阻塞发送 16 KB 环形缓冲，避免控制任务等 115200 串口 |
-| `aux`（AuxTask） | 3 | 10 ms (`vTaskDelayUntil`) | 电池 ADC 采样 + VRA→PE13 亮度更新（或 LED 自检模式） |
+| `aux`（AuxTask） | 3 | 10 ms (`vTaskDelayUntil`) | 电池 ADC 采样 + VRA→PE13 亮度更新（或 LED 自检模式）+ R7/R8 ToF 蜂鸣器警告节奏 `Tof_UpdateAlert(stand_tof_alert_enabled(), ...)` |
 | `led`（LedTask） | 2 | 200 ms (`vTaskDelayUntil`) | PE09 电量条刷新（带滞回，内容变化才发帧） |
 | `IDLE` | 0 | 空闲 | FreeRTOS 空闲任务 |
 
@@ -219,16 +293,19 @@
 | SysTick | FreeRTOS 1 kHz tick（`configTICK_RATE_HZ=1000`） |
 | DMA1_Stream1 | UART5_RX (SBUS) |
 | DMA1_Stream2 | ADC1 循环 DMA（电池）；**不使能 NVIC**，Battery_Update 轮询，避免高频 DMA 中断干扰 500 Hz 控制 |
+| UART7（PE7 RX，无 DMA） | TinyF 前方测距，115200 8N1，逐字节 RXNE 中断（实测约 94 fps × 10 B） |
+| USART10（PE2 RX，无 DMA） | TinyF 后方测距，115200 8N1，逐字节 RXNE 中断 |
 | FDCAN1/2 | 轮询收发（与 R30 相同，不启用中断） |
 
 中断优先级（数值越小越高）：FDCAN 0（仅 NVIC 使能、IE=0，实际不触发）；TIM7=1（HAL tick，不调 RTOS API）；
 UART5/DMA1 Stream1/3/4/5=5；USART1/TIM6_DAC/TIM15=6；SysTick/PendSV=15。
+UART7=USART10=8（低于控制节拍；ISR 只解析 ASCII，不调用 FreeRTOS API）；UART7/USART10 无 DMA。
 只有 TIM15 在 ISR 中调用 `xSemaphoreGiveFromISR()`，优先级 6 ≥ `configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY=5`。
 
 ## 6. 启动流程与灯色
 
 1. 上电 → HSE 480 MHz、PC15 拉高（对外 5V）、PC13/14 拉低、PE13 立即拉低（大功率 LED 默认灭）。
-2. 初始化 DMA/USART1/UART5/ADC1/TIM1/2/6/12/FDCAN1/2；TIM6 软件 PWM 已运行。
+2. 初始化 DMA/USART1/UART5/UART7/USART10/ADC1/TIM1/2/6/12/FDCAN1/2；启动 ToF 两路 UART RX 中断；TIM6 软件 PWM 已运行。
 3. 等 100 ms 让 5V 与灯带稳定；三路灯带初始化；PA00/PA02 先蓝；PE09 做逐颗自检动画（约 1 s）。
 4. 启动 SBUS；IMU 初始化 + 100 样本静止校准（约 0.2 s）；期间 PA00/PA02 黄灯，串口 `FULL CAL ...`。
 5. 校准完成 → 蜂鸣器三声上行短哔；`motor_init()`；启动 IWDG；创建任务并启动调度器。
@@ -239,19 +316,22 @@ UART5/DMA1 Stream1/3/4/5=5；USART1/TIM6_DAC/TIM15=6；SysTick/PendSV=15。
 | 颜色 | 状态 |
 |---|---|
 | 黄 | 校准/等待/未就绪（`MONITOR` 的 `CHECK_DRIVES`/`NO_RC`/`SWITCH_LOW` 等） |
-| 蓝 | `READY`（或上电初始氛围蓝） |
-| 绿 | `HOLD`（平衡/运动） |
+| 蓝 | `READY`（或上电初始氛围蓝）；R7/R8 起任何非 STOP 状态若前方 <1 m 都改为 ToF 绿→红渐变 |
+| 绿 | `HOLD`（平衡/运动）；前方有障碍时按 ToF 距离绿→红渐变，≤10 cm 纯红 |
 | 红 | `TRIPPED`、首帧拒绝、故障 |
 
 电量灯带（PE09）独立显示电压/电量：绿 ≥60%、黄 30–59%、橙 15–29%、红 <15%，≤10% 闪烁；未接电池全灭。
-状态灯变化会连发 3 帧（间隔 4 ms），减少单帧误码；电量灯也采用 3 帧 + 内容变化才发送。
+状态灯变化会连发 3 帧（间隔 4 ms），减少单帧误码；ToF 渐变每次颜色变化也连发 3 帧；电量灯也采用 3 帧 + 内容变化才发送。
+R7/R8 的 ToF 警告在除 `TRIPPED`/`LED_STOP` 外都会覆盖上述状态色（MONITOR 黄、READY 蓝、HOLD 绿都可被绿→红取代）；
+离线/低置信度/`TRIPPED`/`LED_STOP` 保持原状态色。**只上主控 + 模组 5V 也可看到提示**。
 
 ## 7. 串口遥测
 
 USART1 115200 8N1。启动后会看到：
 
 ```text
-FULL_FUNCTION_DEMO | R30 balance + motion | FreeRTOS | CH6 arm | DMA 2400xxxx
+FULL_FUNCTION_DEMO R8 | R30 balance + motion + ToF | FreeRTOS | CH6 arm | DMA 2400xxxx
+TOF: front=UART7/PE7 rear=USART10/PE2 115200 8N1; warning in all states except TRIPPED/STOP
 FULL: hold still ~0.2 s for 100-sample IMU cal. CH6 LOW=ready, HIGH=run, LOW=stop.
 FULL MOTION: CH2 speed +-3.0 m/s, CH4 turn 1.00->0.45 rad/s, CH3 incremental leg 150 default (105..160; moving 120..160), CH9 VRA LED.
 FULL CAL OK stable=100 bias mrad/s=...
@@ -266,6 +346,7 @@ FULL CAL OK stable=100 bias mrad/s=...
 [RC] VRA CH9 raw=1234 duty=56% online=1 frames=1234
 [RC] CH1..CH10: 992 1811 992 992 992 1792 192 992 1300 992
 [MOT] cmd v=0 mm/s w=0 mrad/s leg=150 mm | tgt v=0 w=0 leg=150 | iref=0 mm yawref=0 mrad
+[TOF] front=299 mm conf=100 online=1 valid=1 age=0 | rear=1657 mm conf=100 online=1 valid=1 age=3 | F frames=940 bad=0 bytes=9400 err=0 | R frames=938 bad=0 bytes=9380 err=0
 ```
 
 停机且六台失能确认后自动回放最近 10 s（`R30,...`，40 ms 快照）和最近 120 s（`T30,...`，200 ms 摘要）；
@@ -278,6 +359,16 @@ FULL CAL OK stable=100 bias mrad/s=...
 `[MOT]` 中 `cmd` 是实际送进平衡器的斜坡后指令，`tgt` 是目标（`leg` 为 CH3 增量积分后的持久高度），`iref/yawref` 是积分参考。
 调试运动方向/限幅时先看这三行。回放不包含运动指令字段（仍为 R30 字段集）。
 
+`[TOF]`（R8，每秒一行）：`front/rear` 为最近一次有效帧的 mm 与置信度；`online=0` 表示 200 ms 无有效帧；
+`valid=0` 表示在线但置信度低于 `TOF_CONF_MIN`（或数据不合法）；`age` 是最近有效帧距现在 ms；
+`F/R frames/bad/bytes/err` 分别是两路的有效帧、协议/范围/置信度坏帧、**原始接收字节数**、UART 错误计数。
+**`bytes=0` 表示 MCU 引脚完全没收到任何字节**（查 5V/GND、TXD→PE7/PE2、是否接反 TX/RX）；`bytes` 在涨但
+`frames=0` 通常是波特率/帧格式/通道映射问题（例如模组被改成 460800、或前后接反）。
+**实测本批两颗模组为 ` 299, 100` / ` 1657, 100`（置信度 100、约 94 fps）**；`conf` 能显示 100 且 `frames`
+约 94/s 才是正常的（R8 已修复早期把 100 当坏帧的问题）。
+接上前/后模组后，正常应能看到两路 `frames` 持续增长（约 30 帧/秒）；没有数据先查 5V/GND、模组 TXD→PE7/PE2
+以及是否 115200 8N1（见 §2 和 TinyF 资料 README）。
+
 ## 8. 编译、烧写与验证
 
 ### 8.1 编译
@@ -288,27 +379,28 @@ FULL CAL OK stable=100 bias mrad/s=...
 
 编译前关闭 Keil 图形界面。产物：
 `03-固件工程\Full_Function_Demo\MDK-ARM\Full_Function_Demo\Full_Function_Demo.hex`
-（最新归档：[`R5_Build/Full_Function_Demo/Full_Function_Demo.hex`](R5_Build/Full_Function_Demo/Full_Function_Demo.hex)；
-R4/R3 [`R4_Build/`](R4_Build/Full_Function_Demo/Full_Function_Demo.hex) / [`R3_Build/`](R3_Build/Full_Function_Demo/Full_Function_Demo.hex)、R2/R1 保留对比）
+（最新归档：[`R8_Build/Full_Function_Demo/Full_Function_Demo.hex`](R8_Build/Full_Function_Demo/Full_Function_Demo.hex)；
+R7/R6 [`R7_Build/`](R7_Build/Full_Function_Demo/Full_Function_Demo.hex) / [`R6_Build/`](R6_Build/Full_Function_Demo/Full_Function_Demo.hex)、R5/R4/R3/R2/R1 保留对比）
 
 > 工程沿用本工作区的共享 HAL/CMSIS 引用方式：`MDK-ARM/Full_Function_Demo.uvprojx` 的 HAL 源/头路径指向
 > `../../battery-ws2812-demo/Drivers` 与 `../../CAN_Motor_Test/Drivers`；FreeRTOS 源码已复制在本工程
 > `Middlewares/` 下。移动工程时请保留 `03-固件工程` 目录结构，或把这两个 Drivers 目录一起迁移并改
 > `uvprojx` 的源文件/包含路径。
 
-**R5 HEX：189,989 字节**，SHA-256 `057af51ca877c7a0b31af1dd129ae61aec17ca007e9c470600ef625091c277c8`。
-（R4：190,275 字节，`d66bad8f…dfe47e`；R3：189,735 字节，`bc708b0c…d90004`；R2：189,510 字节，`2b89020b…f728af`；R1：188,843 字节，`8b819418…e4bf93`。）
+**R8 HEX：200,805 字节**，SHA-256 `eb7f6b0507cfcf6f3df22eedcf36d9e82bc7c70fe9e9f60f7bf1990d69a0eae6`。
+（R7：200,805 字节，`ac587905…1d5913`；R6：200,527 字节，`2d6698d1…8ba0e4`；R5：189,989 字节，`057af51c…c277c8`；R4：190,275 字节，`d66bad8f…dfe47e`；R3：189,735 字节，`bc708b0c…d90004`；R2：189,510 字节，`2b89020b…f728af`；R1：188,843 字节，`8b819418…e4bf93`。）
 
-### 8.2 当前验证结果（R5，2026-12-18）
+### 8.2 当前验证结果（R8，2026-12-21）
 
 | 项目 | 结果 |
 |---|---|
-| Keil 全量编译 | **0 Error(s), 0 Warning(s)**；Code 64,836 B + RO 2,644 B + RW 452 B + ZI 89,948 B；HEX 189,989 B；AXF/HEX 见 `MDK-ARM/Full_Function_Demo/`，R5 归档见 `R5_Build/` |
+| Keil 全量编译 | **0 Error(s), 0 Warning(s)**；Code 68,388 B + RO 2,940 B + RW 468 B + ZI 90,340 B；HEX 200,805 B；AXF/HEX 见 `MDK-ARM/Full_Function_Demo/`，R8 归档见 `R8_Build/` |
 | R30 零指令控制律对照 | **通过（显式 120 mm 指令）**：48 组随机运行态 + 8 组新高度（145–153 mm）+ 8 组首帧 + 10×7 s 闭环，raw 力矩/内部字段最大差 **0.000e+00**；运动指令闭式预测误差 ≤4e-8 N·m。**NULL/默认腿长=150** 与显式 150 逐位一致；150 站姿下 NULL vs R30(120) 差 **1.045 N·m**（预期，R30 固定 120 目标）。**R5** 验证：纯站姿 `motion_used=0` 时 R30/FULL 的 near_origin/trim/assist 一致；运动 `motion_used=1` 时 `x[2]=clip(path−iref,0.40)`、trim=0，但 **fixed_load（+0.08978 N·m 平移）、fixed_assist（±0.03 N·m）仍生效**；停车到 still 后 near_origin 按 path−iref 恢复（近参考=1.0、远=0）。见 [`verify_full_control_results.md`](../../04-工具/stand_test/verify_full_control_results.md) |
 | 状态机 + 运动指令主机回归 | **26/26 通过**（`motion_mode_isolation` 已按 R5 更新）：legacy120 strict FULL vs R30 61 场景/26,068 tick、legacy120 tolerant vs R30 47 正常场景/18,030 tick，最大力矩差均 0 N·m；默认 150 增量 CH3、150 stance + solve 98..165、turn cap 表、HOLD 容错、CH6/SBUS/`!`、启动严格仍通过；`motion_used` 在 speed/turn cmd>0.02 锁存、松杆后保持、CH6 回低再起控清 0；R5 验证行驶中 fixed_assist（|assist| max 0.333）与 fixed_load（0.12/0.09 到限）活跃、停车 still 后 near_origin 相对参考恢复、trim 仍 0、x[2] 仍 direct .40。见 [`verify_full_state.py`](../../04-工具/stand_test/verify_full_state.py) |
 | 运动映射/斜坡单测 | **通过**：CH2 高值=前进、增量 CH3（150 起始、0.1 s 全杆→157、松手保持、下压、CH6 low 回 150）、静态 105/160、运动 120 下限与互锁、速度相关 1.00→0.45 转向、非法值/离线分支。见 [`verify_motion_cmd.py`](../../04-工具/stand_test/verify_motion_cmd.py) |
+| **ToF 协议/渐变/蜂鸣器单测（R8）** | **通过**（`verify_tof.py`，真实 `tof.c` + `tof_protocol.c` + HAL/蜂鸣器 stub）：**真实帧 `" 299, 100\n"`（3 位置信度）**、`4500/100`、63 接受与 101 拒绝；`" 327, 61\n"`、CRLF、多帧、噪声重同步、20/4500 mm 边界；UART7=前/USART10=后；200 ms 超时；置信度过滤；1000→100 mm 绿色→红色线性渐变（550→128,127,0；≤100 纯红）；蜂鸣 ≤100 进入/>120 解除、80/120 ms 脉冲、≤70 mm 45/55 ms、失能/失联关闭、UART 错误后重武装。见 [`verify_tof.py`](../../04-工具/stand_test/verify_tof.py) |
 | MuJoCo 运动包线仿真 | **150 mm 新包线：78 工况，52 PASS / 26 FAIL**（§8.2.3）；**120 mm 旧包线：112 工况，61 PASS / 51 FAIL**（§8.2.1，历史参考）。失败为故意越界工况。报告：[`motion_sim_150_results.md`](../../04-工具/stand_test/motion_sim_150_results.md)、[`motion_sim_results.md`](../../04-工具/stand_test/motion_sim_results.md) |
-| 实机 | R1 首测见 §8.2.2；R3/R4 实机反馈见 §8.2.4；**R5 尚未实车**；按 §8.3 逐项确认 |
+| 实机 | R1 首测见 §8.2.2；R3/R4 实机反馈见 §8.2.4；R6“没反应”→ R7 修状态门控 → 实机仍无反应 → **R8 修置信度 100/3 位解析**（§8.2.5）；**R8 尚未实车**（R5 运动部分亦未实车；ToF 可只上主控+5V 验证，见 §8.3） |
 
 > 主机测试用 stub 替代了真实 IMU/SBUS 解析/FreeRTOS 调度/HAL/电机，不能替代实机；仿真也不能替代实机。
 
@@ -424,11 +516,59 @@ R4/R3 [`R4_Build/`](R4_Build/Full_Function_Demo/Full_Function_Demo.hex) / [`R3_B
 R3/R4 不是开源控制器的等价移植。R5 先验证“恢复实机稳定项 + 去掉位置回拉”是否足够；若不够，下一步按表把
 速度权重、yaw/roll/TP 增益、轮端限幅向开源参数靠拢（或先回 120 mm 调通），而不是继续在 150 mm 上叠补丁。
 
+#### 8.2.5 R6/R7/R8 ToF 避障提示验证（2026-12-21）
+
+- **硬件映射**：UART7 (PE7 RX AF7) = 前、USART10 (PE2 RX AF4) = 后；115200 8N1；PD2 仍是 SBUS/UART5，
+  PE2/PE3/PE7/PE8 在本工程中未被其他功能占用（来源：`CtrBoard-H7_ALL.ioc` 的 UART7/USART10 配置及
+  `App/fun_test_task.c` 的 `laser7Rx/laser10Rx` 例程；本工程只配置 RX 脚 PE7/PE2）。
+- **添加文件**：`User/tof.c`（UART 接收回调、在线/超时/置信度过滤、蜂鸣器状态机）、`User/tof.h`、
+  `User/tof_protocol.c/h`（ASCII 状态机、颜色渐变、蜂鸣节奏，纯 C 可主机测试）、`User/tof_config.h`（阈值/掩码/节奏）；
+  `usart.c` 增加 UART7/USART10 初始化与 MSP；`stm32h7xx_it.c` 增加 `UART7_IRQHandler`/`USART10_IRQHandler`；
+  `sbus.c` 的 `HAL_UART_ErrorCallback` 把非 UART5 错误转给 `Tof_OnUartError()`；`lights.c` 在非 STOP 状态叠加
+  距离渐变；`app_tasks.c` 的 AuxTask 每 10 ms 调 `Tof_UpdateAlert()`；`stand.c` 每秒打印 `[TOF]`；
+  `main.c` 初始化两路 UART 并 `Tof_Init()`；`uvprojx` 加入两个新 `.c`。
+- **R6 实机“没反应” → R7**：R6 把警告限定在 READY/HOLD；但 READY 需 SBUS 在线且六电机有被动 CAN 反馈
+  （`motors && low`）。按 R6 测试步骤断开六电机总开关/不开遥控时，状态一直在 MONITOR（黄灯），
+  所以 ToF 即使正常收帧，灯带/蜂鸣器也被状态门控挡住。**R7 改为除 `TRIPPED`/`LED_STOP` 外全部状态提示**，
+  只上主控+模组 5V 即可测；开机横幅加 `R7 ... + ToF` 和 ToF 引脚/波特率行；`[TOF]` 增加 `bytes=` 原始字节数
+  （`bytes=0`=MCU 没收到任何波形；`bytes` 涨但 `frames=0`=波特率/协议/通道问题）。
+- **R7 实机仍“没反应” → R8 真正根因**：查看用户此前 **`session-7cbe80f1-f994-438d-8306-137f2352a561`**
+  的测试工程 `dm-mc02-laser-test`（已复制参考到
+  [`04-工具/stand_test/reference_laser_test/`](../../04-工具/stand_test/reference_laser_test/NOTE.md)，含原 README、main.c、usart.c、laser_monitor.py）：
+  同一块板、同一对模组在 **UART7=PE7 / USART10=PE2、115200 8N1、PC15=5V** 下两路均正常，实测输出
+  **` 299, 100` / ` 1657, 100`**，约 **94 fps**，**置信度固定 100（3 位 ASCII）**（手册写 0–62、1–2 位）。
+  R6/R7 解析器限制 `TOF_CONF_MAX=62` 且置信度最多 2 位 → **每一帧真实数据都被判为坏帧**（`bytes`↑、`bad`↑、
+  `frames=0`）→ 灯带/蜂鸣器永远不触发。**这就是根本没反应的原因**。R8：`TOF_CONF_MAX=100`、置信度支持 1–3 位；
+  `verify_tof.py`: 加入真实 ` 299, 100` 帧、`4500/100` 与 `63` 接受、`101` 拒绝。R7 的全状态提示/`bytes=` 保留。
+- **Keil**：0 Error / 0 Warning；Code 68,388 + RO 2,940 + RW 468 + ZI 90,340；HEX 200,805 B；
+  SHA-256 `eb7f6b0507cfcf6f3df22eedcf36d9e82bc7c70fe9e9f60f7bf1990d69a0eae6`。
+- **`verify_tof.py`（真实 tof.c + tof_protocol.c + HAL/蜂鸣器 stub）**：**PASS**；覆盖
+  帧解析/CRLF/多帧/噪声重同步、20–4500 mm 与置信度 0–100/1–3 位校验（真实 `299,100`；63 接受；101 拒绝）、
+  UART7 前/UART10 后、200 ms 超时、
+  conf 过滤、绿色→红色梯度（1000→0,255,0；550→128,127,0；≤100→255,0,0）、蜂鸣 100 进入/120 解除与
+  80/120 ms、≤70 mm 45/55 ms 加速、失能/失联关闭、UART 错误重武装。
+- **回归**：`verify_full_state.py` **26/26**（R30 显式 120 parity 0 N·m、motion/R5 逻辑不变）；
+  `verify_full_control.py` **ALL CHECKS PASSED**；`verify_motion_cmd.py` **PASS**。
+- **未实机（R8 尚未接真实模组验证）**：前序测试工程已证明接线/波特率/供电/帧格式可用，但 R8 解析修复尚未上车。
+  R8 首次测试：只上主控 + 模组 5V（SBUS 可不开、六电机总开关可断开），看 `[TOF]`：`conf` 应为 **100**、`frames`
+  约 **94/s**、`bad=0`；用挡板/手在车头移动，`front` 应随距离变化，再确认灯带渐变与蜂鸣。
+  **注意**：官方 ALL 例程把 UART7/10 设成 921600，TinyF 实际是 **115200**；本工程正确使用 115200。
+
 ### 8.3 首次上车检查（按顺序）
 
 1. **断电/架空**：先断开六电机总开关，CH6 低位；烧录 HEX 并校验；机器人放在防跌架或可滚动支撑上。
 2. **只上主控电**：确认串口 `FULL_FUNCTION_DEMO` 横幅、`FULL CAL OK`；PA00/PA02 黄→蓝；PE09 电量条正常；
    蜂鸣器三声；`[BAT]` 电压与万用表一致；`[RC] CH1..CH10` 随摇杆变化。
+   **2b. ToF 无动力验证（R8，先做；不需要遥控和电机动力）**：保持 CH6 低位、六电机总开关断开，只给主控/模组 5V。
+   开机应看到 `FULL_FUNCTION_DEMO R8 ... + ToF`、`TOF: front=UART7/PE7 ...`。看串口
+   `[TOF] front=... rear=...`：两路 `conf` 应为 **100**，`frames` 约 **94/s** 增长、`bad=0`、`bytes` 约 940/s；
+   手/纸板挡在车头前 1 m 内，`front` 减小，
+   PA00/PA02 会从当前状态色（MONITOR 黄/READY 蓝/HOLD 绿均可）转为绿→黄→红；约 ≤10 cm（含 7–10 cm）纯红并听到
+   3 kHz 脉冲；移开 >12 cm 停止。后方传感器只改 `rear`（当前不驱动灯/蜂鸣器）。
+   - `bytes=0`：完全没有收到波形 → 查模组 5V/GND、模组 TXD 是否接 PE7（前）/PE2（后）、是否 TX/RX 接反；
+   - `bytes` 在涨但 `frames=0`：波特率/帧格式/接反了前后通道（检查 115200、`TOF_UART7_IS_FRONT`、前后线是否对调）；
+   - 如果 `front` 随前方障碍变化但灯带不变：确认此前不是 `TRIPPED`/红灯、`TOF_FRONT_LED_MASK` 是否包含对应灯带。
+   - 前后接反时也可把 `TOF_UART7_IS_FRONT` 改 0；若只有一条灯带在车头，改 `TOF_FRONT_LED_MASK` 为 0x01/0x02。
 3. **确认通道/方向**：CH2 前后（**高值/向上=前进，`tgt v` 为正**）、CH4 左右、CH3 增量高度、CH6 高低、CH9 VRA；
    若反向先改 `motion_config.h` 的 REVERSE 宏，不急着起控。检查 VRA 调光：最小灭/最大亮/拔接收机 100 ms 内灭。
 4. **合六电机动力**：保持 CH6 低位/机器人静止；确认 `READY`、`OC10` 约 120 mm 起步（HOLD 后目标 **150 mm**）、`P/R` 接近 0。
@@ -460,12 +600,14 @@ R3/R4 不是开源控制器的等价移植。R5 先验证“恢复实机稳定�
 | 文件 | 内容 |
 |---|---|
 | `User/motion_config.h` | 通道号、方向、死区、速度/转向/腿长限幅与斜坡、速度权重、偏航参数 |
+| `User/tof_config.h` | R6–R8 ToF：串口波特率、前后 UART 映射、有效距离/置信度（含实测 100）、远端/近端阈值、蜂鸣节奏、LED 掩码 |
 | `Core/Inc/demo_config.h` | 灯带数量/亮度/方向、电池参数、VRA 通道、LED 最大亮度、蜂鸣器开关 |
 | `Core/Inc/FreeRTOSConfig.h` | tick、堆、优先级、中断优先级边界、port 映射 |
 | `MDK-ARM/full.sct` | 链接脚本：全部 RW/ZI 放 AXI SRAM |
 | `User/stand.c` | R30 状态机 + 运动/遥测/日志接入 |
 | `User/balance.c` / `fixed_motion.h` | LQR/VMC + 运动指令扩展（`FULL_DEMO`） |
 | `User/motion_cmd.c` | SBUS 摇杆→`MotionCmd` 映射与斜坡 |
+| `User/tof.c` / `tof_protocol.c/h` | R6 TinyF UART 接收、超时/置信度过滤、ASCII 解析、绿→红颜色、蜂鸣器状态机 |
 | `User/app_tasks.c` / `log.c` | FreeRTOS 任务与环形遥测 |
 | `Core/Src/{hal_timebase_tim.c,ctrl_tick.c,stm32h7xx_it.c}` | TIM7 HAL 时基、TIM15 500 Hz 节拍、中断向量 |
 | `App/`、`Bsp/` | 电池、WS2812、LED 驱动、VRA、蜂鸣器、SBUS（来自前序 demo） |
@@ -477,8 +619,13 @@ R3/R4 不是开源控制器的等价移植。R5 先验证“恢复实机稳定�
   HOLD 自动停机；R3 又按用户要求改为 150 mm 常驻高度、CH3 增量式、偏航提速（1.00→0.45 rad/s）。
   用户实测 R3：推杆一小段后被拉回、行走不稳/翻车；R4 去掉全部 R30 稳定项后**一推就翻车、无法移动**；
   R5 恢复 fixed_load/fixed_assist/still near_origin，只保留位置 2.3×/trim 隔离（§8.2.4），**R5 尚未实车**；
-  150 mm 下的实车平衡、腿长跟踪与 3 m/s 包线仍需确认。
-- 没有跳跃、自起/倒地恢复、横滚/俯仰姿态给定（CH1/CH5/CH7/CH8/CH10 未用）、地形/打滑/触地检测、避障。
+  150 mm 下的实车平衡、腿长跟踪与 3 m/s 包线仍需确认。**R6–R8 ToF 提示尚未实车**（见 §8.2.5）。
+- 没有跳跃、自起/倒地恢复、横滚/俯仰姿态给定（CH1/CH5/CH7/CH8/CH10 未用）、地形/打滑/触地检测。
+  **R6 的 ToF 只做提示**：不是自动避障/急停/限速，不会因距离而改变电机输出；后方模块当前只读遥测。
+- **R6–R8 ToF 边界**：手册默认 30 Hz、本批实测约 94 fps；20–4500 mm；远端渐变起点 1 m 是工程默认（可改）；7–10 cm 为红/蜂鸣区，
+  <7 cm 同样红并更快蜂鸣（模块可能测不到很近的目标，读数会先失联，失联即解除警告）；
+  `confidence < 1` 过滤，**实测 100（3 位）已接受（R8）**；灯带默认两条都按前方提示变色（`TOF_FRONT_LED_MASK` 可调），
+  如一条是车尾请改掩码；**R7/R8 起除 TRIPPED/LED_STOP 外都提示**；实际声光效果受灯带亮度 30% 和蜂鸣器谐振影响，需实车确认。
 - **R2 起的 HOLD 没有自动停机**：LIMIT_LEGS/LATE/TICK/单轮失速/CAN/DRIVE/IMU/TX 只保持上一拍力矩并重试，
   不会失能；只有 CH6 回低、SBUS 失联、`!`、看门狗和手动总开关保护。若需严格 R30 行为，设
   `FULL_HOLD_NO_AUTO_STOP=0` 重新编译。
@@ -505,6 +652,9 @@ R3/R4 不是开源控制器的等价移植。R5 先验证“恢复实机稳定�
 - R30 基线与实机记录：[Fixed_Balance/README.md](../Fixed_Balance/README.md)、[docs/实机记录/R30-起点附近微动.md](../../docs/实机记录/R30-起点附近微动.md)
 - 电池/灯带/SBUS/LED/蜂鸣器：[battery-ws2812-demo/README.md](../battery-ws2812-demo/README.md)
 - SBUS 通道测试：[SBUS_RC_Test/README.md](../SBUS_RC_Test/README.md)
+- R6 TinyF 模组资料/协议/接线：[02-硬件资料/传感器/TinyF激光测距模组/README.md](../../02-硬件资料/传感器/TinyF激光测距模组/README.md)
+- R6–R8 ToF 单测：[verify_tof.py](../../04-工具/stand_test/verify_tof.py)
+- R8 根因参考（前序实机测试工程副本）：[reference_laser_test/NOTE.md](../../04-工具/stand_test/reference_laser_test/NOTE.md)（原工程在 `C:\Users\Logic\Documents\deepseek-harness\default-workspace\dm-mc02-laser-test`）
 - 仿真：[docs/轮腿三维接触仿真.md](../../docs/轮腿三维接触仿真.md)、[docs/实时三维仿真.md](../../docs/实时三维仿真.md)
 - 本次运动包线仿真：150 mm [motion_sim_150_results.md](../../04-工具/stand_test/motion_sim_150_results.md)（[原始数据](../../04-工具/stand_test/results/motion_sim_150/)）；历史 120 mm [motion_sim_results.md](../../04-工具/stand_test/motion_sim_results.md)（[原始数据](../../04-工具/stand_test/results/motion_sim/)）
 - 硬件速查：[docs/硬件速查.md](../../docs/硬件速查.md)

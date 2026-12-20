@@ -1,0 +1,5 @@
+Selected UART excerpts. HOLD and TRIPPED packets are truncated. Line breaks inserted for readability.
+FIXED HOLD STAND ms=97954 off=00/00 tries=0 ch6=1792 imu=0 can=0
+FIXED TRIPPED IMU ms=98002 off=3F/3F tries=1 ch6=192 imu=6 can=0
+READY SWITCH_HIGH ch6=192 link=1 P/R=-378,-4 q=805,-848,814,-819 W=0,0 OC10=944,963 v=0 x=0 hubPending=1 lastOff=3F/3F ms=98002 peakPR10=40,14 err10=167 pathPk=162 hipPk=1258 wheelPk=579 | LE OK age=0 err=0 T=21 mode=1 fw=825372725 to=0 map=1250,3000,2000 Gr1e5=1920321,1920300
+READY SWITCH_HIGH ch6=192 link=1 P/R=-378,-4 q=805,-848,814,-819 W=0,0 OC10=944,963 v=0 x=0 hubPending=1 lastOff=3F/3F ms=98002 peakPR10=40,14 err10=167 pathPk=162 hipPk=1258 wheelPk=579 | LW PENDING age=9999 err=0 T=0 mode=1 fw=808597046 to=0 map=1250,20000,1000 Gr1e5=1920321,1920300

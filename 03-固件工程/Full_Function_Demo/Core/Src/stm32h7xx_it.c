@@ -56,6 +56,8 @@
  *   htim6                  : Core/Src/tim.c
  */
 extern UART_HandleTypeDef huart5;
+extern UART_HandleTypeDef huart7;
+extern UART_HandleTypeDef huart10;
 extern DMA_HandleTypeDef  hdma_uart5_rx;
 extern DMA_HandleTypeDef  hdma_adc1;
 extern DMA_HandleTypeDef  hdma_tim1_ch1;
@@ -137,6 +139,24 @@ void DebugMon_Handler(void)
 void UART5_IRQHandler(void)
 {
   HAL_UART_IRQHandler(&huart5);
+}
+
+/**
+  * @brief  UART7 中断：TinyF 激光测距（默认前方），115200 8N1 逐字节接收。
+  * @note   HAL 回调 User/tof.c 的 HAL_UART_RxCpltCallback() 重新武装接收；
+  *         错误回调由 Bsp/sbus.c 统一转发到 Tof_OnUartError()。
+  */
+void UART7_IRQHandler(void)
+{
+  HAL_UART_IRQHandler(&huart7);
+}
+
+/**
+  * @brief  USART10 中断：TinyF 激光测距（默认后方），115200 8N1 逐字节接收。
+  */
+void USART10_IRQHandler(void)
+{
+  HAL_UART_IRQHandler(&huart10);
 }
 
 /**

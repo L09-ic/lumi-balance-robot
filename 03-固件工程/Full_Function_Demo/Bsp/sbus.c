@@ -19,6 +19,7 @@
   */
 #include "sbus.h"
 #include "usart.h"
+#include "tof.h"
 #include <string.h>
 
 /* 每微秒多少个内核周期（480 MHz -> 480） */
@@ -161,6 +162,8 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 
   if (huart->Instance != UART5)
   {
+    /* UART7/USART10 belong to the TinyF laser range finders. */
+    Tof_OnUartError(huart);
     return;
   }
 

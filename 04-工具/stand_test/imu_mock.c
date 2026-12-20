@@ -157,6 +157,13 @@ int main(void)
             assert(now_ms-t0==2U*CAL_FAST_SAMPLES);
             assert(imu_sample(&att));
             assert(fabsf(att.pitch/DEG-38.3f)<0.15f && fabsf(att.roll)<.001f);
+#ifdef FIXED_R40
+            imu_diag.z_delta=-.004f;
+            HAL_Delay(2);
+            assert(imu_sample(&att));
+            assert(fabsf(att.wz-(imu_diag.gyro[2]-bias[2]+.004f))<1.e-6f);
+            imu_diag.z_delta=0.f;
+#endif
             /* Return from the measured resting pose in one second, then
                settle without recalibrating or resetting the estimator. */
             scenario=11;

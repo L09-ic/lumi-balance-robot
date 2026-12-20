@@ -1,0 +1,2 @@
+MSPM0G3507 : PA17(TX) -->Tiny F :(RX)
+MSPM0G3507 : PA18(RX)--> Tiny F :(TX)

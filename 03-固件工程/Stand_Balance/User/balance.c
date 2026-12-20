@@ -186,6 +186,14 @@ int balance_step(Balance *b, const Sample *s, float out[N], int starting)
         *assist_fraction((0.052f-fabsf(b->path))/0.040f)
         *assist_fraction((0.12f-fabsf(b->speed))/0.07f);
     x[3]+=b->blend*limit((1.f+1.20f*b->near_origin)*b->crawl,0.06f);
+#ifdef FIXED_R39
+    /* path*crawl is positive only for filtered motion away from home.
+       Phase in only the speed term from 0.3 to 1.2 s. As R38
+       takes over (1.5 to 3 s), keep their combined cap at 60 mm/s. */
+    b->early_speed=(assist_fraction((b->settle-0.10f)/0.30f)-b->blend)
+        *assist_fraction((b->path*b->crawl)/0.001f)*limit(b->crawl,0.060f);
+    x[3]+=b->early_speed;
+#endif
 #else
     b->crawl+=0.06f*(speed_fb-b->crawl);
 #ifdef FIXED_R29
@@ -215,10 +223,16 @@ int balance_step(Balance *b, const Sample *s, float out[N], int starting)
     u[0]*=LQR_SCALE;
     u[1]*=LQR_SCALE;
 #ifdef FIXED_R10
+#ifdef FIXED_R35
+    b->trace_lqr=u[0];
+#endif
     u[0]+=fixed_load(b,omega,l,rate);
 #endif
     roll=limit(275*a->roll+5.5f*a->wx,15);
     yaw=limit(-0.40f*b->yaw-0.115f*a->wz,0.36f);
+#ifdef FIXED_R35
+    b->trace_yaw=yaw;
+#endif
     for (i=0;i<2;i++) {
         n=3*i; side=i?-1.0f:1.0f;
         force=(3.15f/2+0.35f*0.14f)*(4.95f/5.09f)*9.81f

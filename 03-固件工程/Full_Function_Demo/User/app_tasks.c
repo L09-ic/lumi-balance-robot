@@ -11,6 +11,8 @@
 #include "led_rc.h"
 #include "led_driver_test.h"
 #include "ambient_led.h"
+#include "tof.h"
+#include "tof_config.h"
 
 /* Task priorities (configMAX_PRIORITIES = 7, idle = 0):
  *   5 ControlTask   500 Hz via TIM15 binary semaphore, R30 state machine + balance
@@ -56,6 +58,10 @@ static void AuxTask(void *arg)
 #else
         LEDRC_Update();
 #endif
+        /* Front ToF obstacle warning: non-blocking pulsed beep while not
+         * TRIPPED/LED_STOP and distance <= TOF_FRONT_ALERT_ENTER_MM (LED
+         * gradient is driven from lights_show in the control task). */
+        Tof_UpdateAlert(stand_tof_alert_enabled(), HAL_GetTick());
         vTaskDelayUntil(&last, pdMS_TO_TICKS(BATTERY_SAMPLE_PERIOD_MS));
     }
 }

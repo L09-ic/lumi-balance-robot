@@ -41,7 +41,7 @@ def geared(pitch,rotor,gap,com=0.):
 
 def trial(lib, wheel=.16, hip=.15, pitch=1., lag=.006, delay=2,
           rotor=0., push=0., seconds=8, noise=0., gap=0., running=None,
-          com=0., gyro_bias=0., push_ticks=(400,450)):
+          com=0., gyro_bias=0., push_ticks=(400,450), yaw_trace=None):
     p,d=geared(pitch,rotor,gap,com)
     wh=[]
     for joint in ("LA","LE","RA","RE","LW","RW"):
@@ -75,6 +75,8 @@ def trial(lib, wheel=.16, hip=.15, pitch=1., lag=.006, delay=2,
         state=lib.run_tick(s,out,1792,0,45)
         if state!=v.HOLD:
             break
+        if yaw_trace is not None:
+            yaw_trace.append(np.arctan2(d.xmat[1,3],d.xmat[1,0])/v.DEG)
         lib.motion_trace(data)
         rows.append((k*v.DT,d.qpos[0]*1000,data[0]*1000,data[1]*1000,
                      np.arcsin(-d.xmat[1,6])/v.DEG,data[2]/v.DEG,

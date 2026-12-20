@@ -1,0 +1,7 @@
+FIXED 120 mm | CH6 FAST R40 | IDLE Z BIAS | MANUAL MOTOR POWER | DMA 240004b4
+FIXED FAST R40: hold still ~0.2 s for 100-sample IMU cal. CH6 LOW=ready, HIGH=run, LOW=stop.
+FIXED CAL OK stable=100 bias mrad/s=-1,0,0
+MONITOR CHECK_DRIVES ch6=192 link=1 R40 P/R=393,-15 q=0,0,0,0 W=0,0 OC10=-1,-1 v=0 x=0 hubPending=0 lastOff=00/00 ms=0 peakPR10=0,0 err10=0 pathPk=0 hipPk=0 wheelPk=0 | LA REGISTERS age=9999 err=0 T=0 mode=0 fw=0 to=0 map=0,0,0 Gr1e5=0,0
+MONITOR CHECK_DRIVES ch6=192 link=1 R40 P/R=393,-15 q=0,0,0,0 W=0,0 OC10=-1,-1 v=0 x=0 hubPending=0 lastOff=00/00 ms=0 peakPR10=0,0 err10=0 pathPk=0 hipPk=0 wheelPk=0 | LE REGISTERS age=9999 err=0 T=0 mode=0 fw=0 to=0 map=0,0,0 Gr1e5=0,0
+MONITOR CHECK_DRIVES ch6=192 link=1 R40 P/R=393,-15 q=0,0,0,0 W=0,0 OC10=-1,-1 v=0 x=0 hubPending=0 lastOff=00/00 ms=0 peakPR10=0,0 err10=0 pathPk=0 hipPk=0 wheelPk=0 | LW REGISTERS age=9999 err=0 T=0 mode=0 fw=0 to=0 map=0,0,0 Gr1e5=0,0
+MONITOR CHECK_DRIVES ch6=192 link=1 R40 P/R=393,-15 q=0,0,0,0 W=0,0 OC10=-1,-1 v=0 x=0 hubPending=0 lastOff=00/00 ms=0 peakPR10=0,0 err10=0 pathPk=0 hipPk=0 wheelPk=0 | RA REGISTERS age=9999 err=0 T=0 mode=0 fw=0 to=0 map=0,0,0 Gr1e5=0,0

@@ -18,8 +18,84 @@ static float mock_ratio(int i) {
     if (fault==45) return 19.20320856f;
     return (i==LW)?19.20320856f:15.76470588f;
 }
+#ifdef FIXED_R31
+float probe_load(float weight,float crawl,float load)
+{
+    Balance b;
+    memset(&b,0,sizeof(b));
+    b.near_origin=weight;
+    b.crawl=crawl;
+    b.load=load;
+    return fixed_load(&b,0.f,.12f,0.f);
+}
+float probe_sync(float *out,float blend,float yaw,float wz,float velocity_diff,float assist_diff)
+{
+    Balance b;
+    Sample s;
+    memset(&b,0,sizeof(b));
+    memset(&s,0,sizeof(s));
+    b.near_origin=blend;
+    b.yaw=yaw;
+    s.imu.wz=wz;
+    b.rolling[0]=velocity_diff;
+    b.assist[0]=assist_diff;
+    return fixed_sync(&b,&s,out);
+}
+#endif
+#ifdef FIXED_R37
+void probe_pair(float *io)
+{
+    Balance b;
+    Sample s;
+    float out[N]={0};
+    int i;
+    memset(&b,0,sizeof(b));
+    memset(&s,0,sizeof(s));
+    b.near_origin=io[4];
+#ifdef FIXED_R38
+    b.pitch_trend=io[11];
+    s.imu.wy=io[12];
+#endif
+    for (i=0;i<2;i++) {
+        int w=3*i+2;
+        out[w]=b.request[i]=io[i];
+        s.vel[w]=b.rolling[i]=io[i+2];
+        b.slow_speed[i]=fabsf(io[i+2]);
+        b.assist[i]=io[i+5];
+    }
+    fixed_assist(&b,&s,out);
+#ifdef FIXED_R38
+    io[11]=b.pitch_trend;
+#endif
+    for (i=0;i<2;i++) {
+        io[7+i]=b.assist[i];
+        io[9+i]=b.pair_cut[i];
+    }
+}
+#endif
+#ifdef FIXED_R36
+void probe_breakaway(float *io)
+{
+    Balance b;
+    Sample s;
+    float out[N]={0};
+    memset(&b,0,sizeof(b));
+    memset(&s,0,sizeof(s));
+    b.request[0]=io[0]; b.request[1]=io[1];
+    b.rolling[0]=io[2]; b.rolling[1]=io[3];
+    b.slow_speed[0]=fabsf(io[2]); b.slow_speed[1]=fabsf(io[3]);
+    b.yaw=io[4]; b.near_origin=io[5]; b.speed=io[6];
+    out[LW]=io[7]; out[RW]=io[8];
+    io[9]=fixed_sync(&b,&s,out);
+    io[10]=b.transfer_request; io[11]=b.transfer;
+    io[12]=out[LW]; io[13]=out[RW];
+}
+#endif
 float read_speed(int i) {return sample.vel[i];}
 float read_path(void) {return bal.path;}
+#ifdef FIXED_R39
+float read_early_speed(void) {return bal.early_speed;}
+#endif
 float read_torque(int i) {return torque[i];}
 #endif
 static Sample *input;
@@ -45,10 +121,24 @@ void motion_trace(float *t) {
 void Error_Handler(void) { abort(); }
 int imu_init(void) {return 1;}
 int imu_calibrate(void) {return 1;}
+#ifdef FIXED_R40
+static float boot_z;
+void mock_boot_z(float z) {boot_z=z;}
+float read_z(void) {return sample.imu.wz;}
+float idle_z(void) {return yaw_idle.valid?yaw_idle.applied:boot_z;}
+unsigned idle_valid(void) {return yaw_idle.valid;}
+void imu_bias(float out[3]) {out[0]=out[1]=0; out[2]=boot_z;}
+#else
 void imu_bias(float out[3]) {out[0]=out[1]=out[2]=0;}
+#endif
 int imu_sample(Attitude *a)
 {
     *a=input->imu;
+#ifdef FIXED_R40
+    imu_diag.gyro[0]=a->wx; imu_diag.gyro[1]=a->wy; imu_diag.gyro[2]=a->wz;
+    a->wz-=boot_z+imu_diag.z_delta;
+    for (int j=0;j<3;j++) imu_diag.acc[j]=with_acc?acc[j]:(j==2?1.f:0.f);
+#endif
 #ifdef FIXED_HOST
     if (state!=HOLD && state!=ENABLING) with_acc=0;
     if (with_acc) {

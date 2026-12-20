@@ -22,6 +22,7 @@
 
 /* USER CODE BEGIN 0 */
 #include "sbus_config.h"
+#include "tof_config.h"
 #include <stdio.h>
 
 /*
@@ -39,6 +40,8 @@ int fputc(int ch, FILE *f)
 
 UART_HandleTypeDef huart5;
 UART_HandleTypeDef huart1;
+UART_HandleTypeDef huart7;
+UART_HandleTypeDef huart10;
 DMA_HandleTypeDef  hdma_uart5_rx;
 
 /* USART1 init function（调试日志，115200 8N1） */
@@ -83,6 +86,48 @@ void MX_UART5_Init(void)
   /* 关掉 FIFO：SBUS 一帧只有 25 字节，靠"线路空闲中断"分包，
    * FIFO 的阈值/超时行为会让空闲判断变得不好预测，关掉最稳。 */
   if (HAL_UARTEx_DisableFifoMode(&huart5) != HAL_OK)
+  {
+    Error_Handler();
+  }
+}
+
+/* UART7 (PE7 RX, PE8 TX): front/rear TinyF laser range finder, 115200 8N1.
+ * Only RX is used by the firmware; the TX pin is left unconfigured because
+ * baud/frame-rate reconfiguration is not needed at runtime. */
+void MX_UART7_Init(void)
+{
+  huart7.Instance          = UART7;
+  huart7.Init.BaudRate     = TOF_UART_BAUD;
+  huart7.Init.WordLength   = UART_WORDLENGTH_8B;
+  huart7.Init.StopBits     = UART_STOPBITS_1;
+  huart7.Init.Parity       = UART_PARITY_NONE;
+  huart7.Init.Mode         = UART_MODE_RX;
+  huart7.Init.HwFlowCtl    = UART_HWCONTROL_NONE;
+  huart7.Init.OverSampling = UART_OVERSAMPLING_16;
+  huart7.Init.OneBitSampling = UART_ONE_BIT_SAMPLE_DISABLE;
+  huart7.Init.ClockPrescaler = UART_PRESCALER_DIV1;
+  huart7.AdvancedInit.AdvFeatureInit = UART_ADVFEATURE_NO_INIT;
+  if (HAL_UART_Init(&huart7) != HAL_OK)
+  {
+    Error_Handler();
+  }
+}
+
+/* USART10 (PE2 RX, PE3 TX): other TinyF laser range finder, 115200 8N1. */
+void MX_USART10_Init(void)
+{
+  huart10.Instance          = USART10;
+  huart10.Init.BaudRate     = TOF_UART_BAUD;
+  huart10.Init.WordLength   = UART_WORDLENGTH_8B;
+  huart10.Init.StopBits     = UART_STOPBITS_1;
+  huart10.Init.Parity       = UART_PARITY_NONE;
+  huart10.Init.Mode         = UART_MODE_RX;
+  huart10.Init.HwFlowCtl    = UART_HWCONTROL_NONE;
+  huart10.Init.OverSampling = UART_OVERSAMPLING_16;
+  huart10.Init.OneBitSampling = UART_ONE_BIT_SAMPLE_DISABLE;
+  huart10.Init.ClockPrescaler = UART_PRESCALER_DIV1;
+  huart10.AdvancedInit.AdvFeatureInit = UART_ADVFEATURE_NO_INIT;
+  if (HAL_UART_Init(&huart10) != HAL_OK)
   {
     Error_Handler();
   }
@@ -164,6 +209,56 @@ void HAL_UART_MspInit(UART_HandleTypeDef *uartHandle)
     GPIO_InitStruct.Alternate = GPIO_AF7_USART1;
     HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
   }
+  else if (uartHandle->Instance == UART7)
+  {
+    /* UART7 kernel clock: D2PCLK1 (APB1, 120 MHz) */
+    PeriphClkInitStruct.PeriphClockSelection = RCC_PERIPHCLK_UART7;
+    PeriphClkInitStruct.Usart234578ClockSelection = RCC_USART234578CLKSOURCE_D2PCLK1;
+    if (HAL_RCCEx_PeriphCLKConfig(&PeriphClkInitStruct) != HAL_OK)
+    {
+      Error_Handler();
+    }
+
+    __HAL_RCC_UART7_CLK_ENABLE();
+    __HAL_RCC_GPIOE_CLK_ENABLE();
+    /**UART7 GPIO Configuration: PE7 = UART7_RX (AF7).  Only RX is configured. */
+    GPIO_InitStruct.Pin       = GPIO_PIN_7;
+    GPIO_InitStruct.Mode      = GPIO_MODE_AF_PP;
+    GPIO_InitStruct.Pull      = GPIO_PULLUP;   /* idle high if module unplugged */
+    GPIO_InitStruct.Speed     = GPIO_SPEED_FREQ_LOW;
+    GPIO_InitStruct.Alternate = GPIO_AF7_UART7;
+    HAL_GPIO_Init(GPIOE, &GPIO_InitStruct);
+
+    /* Lower priority than the 500 Hz control tick / USART1 stop input.
+     * The callback only feeds an 11-byte ASCII parser, never blocks and
+     * does not call any FreeRTOS API. */
+    HAL_NVIC_SetPriority(UART7_IRQn, 8, 0);
+    HAL_NVIC_EnableIRQ(UART7_IRQn);
+  }
+  else if (uartHandle->Instance == USART10)
+  {
+    /* USART10 kernel clock: D2PCLK2 (APB2, 120 MHz) */
+    PeriphClkInitStruct.PeriphClockSelection = RCC_PERIPHCLK_USART10;
+    /* Older HAL revision shares the USART1/6/9/10 field name. */
+    PeriphClkInitStruct.Usart16ClockSelection = RCC_USART16910CLKSOURCE_D2PCLK2;
+    if (HAL_RCCEx_PeriphCLKConfig(&PeriphClkInitStruct) != HAL_OK)
+    {
+      Error_Handler();
+    }
+
+    __HAL_RCC_USART10_CLK_ENABLE();
+    __HAL_RCC_GPIOE_CLK_ENABLE();
+    /**USART10 GPIO Configuration: PE2 = USART10_RX (AF4).  Only RX is configured. */
+    GPIO_InitStruct.Pin       = GPIO_PIN_2;
+    GPIO_InitStruct.Mode      = GPIO_MODE_AF_PP;
+    GPIO_InitStruct.Pull      = GPIO_PULLUP;   /* idle high if module unplugged */
+    GPIO_InitStruct.Speed     = GPIO_SPEED_FREQ_LOW;
+    GPIO_InitStruct.Alternate = GPIO_AF4_USART10;
+    HAL_GPIO_Init(GPIOE, &GPIO_InitStruct);
+
+    HAL_NVIC_SetPriority(USART10_IRQn, 8, 0);
+    HAL_NVIC_EnableIRQ(USART10_IRQn);
+  }
 }
 
 void HAL_UART_MspDeInit(UART_HandleTypeDef *uartHandle)
@@ -179,6 +274,18 @@ void HAL_UART_MspDeInit(UART_HandleTypeDef *uartHandle)
   {
     __HAL_RCC_USART1_CLK_DISABLE();
     HAL_GPIO_DeInit(GPIOA, GPIO_PIN_9 | GPIO_PIN_10);
+  }
+  else if (uartHandle->Instance == UART7)
+  {
+    __HAL_RCC_UART7_CLK_DISABLE();
+    HAL_GPIO_DeInit(GPIOE, GPIO_PIN_7);
+    HAL_NVIC_DisableIRQ(UART7_IRQn);
+  }
+  else if (uartHandle->Instance == USART10)
+  {
+    __HAL_RCC_USART10_CLK_DISABLE();
+    HAL_GPIO_DeInit(GPIOE, GPIO_PIN_2);
+    HAL_NVIC_DisableIRQ(USART10_IRQn);
   }
 }
 

@@ -121,6 +121,33 @@ typedef struct {
 #endif
 #endif
 #endif
+#ifdef FIXED_R35
+#if !defined(FIXED_R33) || defined(FIXED_R34)
+#error R35 diagnostics require the R33 control law
+#endif
+    float trace_lqr, trace_yaw, trace_damping[2];
+#endif
+#ifdef FIXED_R36
+#ifndef FIXED_R35
+#error R36 requires R35 trace support
+#endif
+    float transfer_request, transfer;
+#endif
+#ifdef FIXED_R37
+#ifndef FIXED_R36
+#error R37 requires R36 transfer and trace support
+#endif
+    float pair_cut[2]; /* signed R36 minus current assist increment this tick */
+#endif
+#ifdef FIXED_R38
+#ifndef FIXED_R37
+#error R38 requires R37 paired assist
+#endif
+    float pitch_trend; /* filtered pitch rate, rad/s */
+#endif
+#ifdef FIXED_R39
+    float early_speed; /* startup contribution to x[3], m/s */
+#endif
 } Balance;
 
 int balance_check_support(Balance *b, const Sample *in);
@@ -160,6 +187,9 @@ typedef struct {
 #ifdef FIXED_R11
     float bias_delta; /* additive correction to the calibrated Y gyro bias */
 #endif
+#endif
+#ifdef FIXED_R40
+    float z_delta; /* accepted idle Z bias minus the original boot bias */
 #endif
 } ImuDiag;
 extern ImuDiag imu_diag;

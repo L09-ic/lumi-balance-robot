@@ -30,6 +30,8 @@ void DebugMon_Handler(void);
 
 /* 外设中断（定义在 Core/Src/stm32h7xx_it.c） */
 void UART5_IRQHandler(void);          /* SBUS 接收：空闲中断 + 错误处理 */
+void UART7_IRQHandler(void);          /* 前/后 TinyF 激光测距（UART7 RX） */
+void USART10_IRQHandler(void);        /* 前/后 TinyF 激光测距（USART10 RX） */
 void DMA1_Stream1_IRQHandler(void);   /* UART5_RX DMA（SBUS） */
 void DMA1_Stream2_IRQHandler(void);   /* ADC1 DMA（电池电压；循环模式，当前不使能 NVIC） */
 void DMA1_Stream3_IRQHandler(void);   /* TIM1_CH1 DMA（PE09 电量灯带） */

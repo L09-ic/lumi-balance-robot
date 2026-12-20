@@ -17,6 +17,9 @@
 #include "FreeRTOS.h"
 #include "task.h"
 #include "tim.h"
+#ifndef FIXED_HOST
+#include "tof.h"
+#endif
 #include <string.h>
 #include <stdio.h>
 #include <math.h>
@@ -563,7 +566,7 @@ static void telemetry(uint32_t now)
  * One block per second, non-blocking via the USART1 ring. */
 static void aux_telemetry(uint32_t now)
 {
-    char buf[240];
+    char buf[320];
     uint32_t v = Battery_GetVoltage_mV();
     uint32_t cell = Battery_GetCellVoltage_mV();
     (void)now;
@@ -609,6 +612,28 @@ static void aux_telemetry(uint32_t now)
         (int)(motion.target_leg*1000.f),
         (int)(bal.iref*1000.f),(int)(bal.yawref*1000.f));
     log_write(buf);
+
+#ifndef FIXED_HOST
+    {
+        TofSample f, r;
+        Tof_Get(TOF_CH_FRONT, &f);
+        Tof_Get(TOF_CH_REAR, &r);
+        snprintf(buf,sizeof(buf),
+            "[TOF] front=%u mm conf=%u online=%u valid=%u age=%lu | "
+            "rear=%u mm conf=%u online=%u valid=%u age=%lu | "
+            "F frames=%lu bad=%lu bytes=%lu err=%lu | "
+            "R frames=%lu bad=%lu bytes=%lu err=%lu\r\n",
+            (unsigned)f.distance_mm,(unsigned)f.confidence,
+            (unsigned)f.online,(unsigned)f.valid,(unsigned long)f.age_ms,
+            (unsigned)r.distance_mm,(unsigned)r.confidence,
+            (unsigned)r.online,(unsigned)r.valid,(unsigned long)r.age_ms,
+            (unsigned long)f.frames,(unsigned long)f.bad_frames,
+            (unsigned long)f.bytes,(unsigned long)f.uart_errors,
+            (unsigned long)r.frames,(unsigned long)r.bad_frames,
+            (unsigned long)r.bytes,(unsigned long)r.uart_errors);
+        log_write(buf);
+    }
+#endif
 }
 
 static void step(uint32_t now)
@@ -905,6 +930,11 @@ static int calibrate_at_boot(void)
                (int)(b[0]*1000),(int)(b[1]*1000),(int)(b[2]*1000));
     }
     return !kill;
+}
+
+int stand_tof_alert_enabled(void)
+{
+    return (state!=TRIPPED && indicator!=LED_STOP) ? 1 : 0;
 }
 
 void stand_boot(void)

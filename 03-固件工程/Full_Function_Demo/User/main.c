@@ -4,6 +4,7 @@
  * Boot order (all before the scheduler):
  *   1. clocks + rails (PC15 external 5V on, PC13/PC14 24V outputs off)
  *   2. peripheral init (DMA, USART1/5, FDCAN1/2, ADC1, TIM1/2/6/12)
+ *      plus UART7/USART10 for the front/rear TinyF laser range finders
  *   3. PE13 LED driver low, buzzer off, 5V settle
  *   4. three WS2812 strips + battery self-test animation
  *   5. IMU init/calibration (still ~0.2 s), watchdog-reset lock check
@@ -29,6 +30,7 @@
 #include "log.h"
 #include "ctrl_tick.h"
 #include "app_tasks.h"
+#include "tof.h"
 #include "demo_config.h"
 #include "FreeRTOS.h"
 #include "task.h"
@@ -60,6 +62,9 @@ int main(void)
     HAL_GPIO_Init(GPIOA, &rx);
 
     MX_UART5_Init();
+    MX_UART7_Init();      /* PE7: TinyF front laser range finder */
+    MX_USART10_Init();    /* PE2: TinyF rear laser range finder */
+    Tof_Init();           /* start byte-wise IRQ reception for both sensors */
     MX_ADC1_Init();       /* PC04 = battery voltage, 11:1 divider */
     MX_TIM1_Init();       /* PE09 = battery WS2812 strip */
     MX_TIM2_Init();       /* PA00/PA02 = state/ambient WS2812 strips */
@@ -71,8 +76,9 @@ int main(void)
     MX_FDCAN2_Init();
 
     SBUS_Start();
-    printf("\r\nFULL_FUNCTION_DEMO | R30 balance + motion | FreeRTOS | CH6 arm | DMA %p\r\n",
+    printf("\r\nFULL_FUNCTION_DEMO R7 | R30 balance + motion + ToF | FreeRTOS | CH6 arm | DMA %p\r\n",
            SBUS_GetRxBuffer());
+    printf("TOF: front=UART7/PE7 rear=USART10/PE2 115200 8N1; warning in all states except TRIPPED/STOP\r\n");
     if ((uint32_t)SBUS_GetRxBuffer() < 0x24000000U ||
         (uint32_t)SBUS_GetRxBuffer() >= 0x24050000U)
         Error_Handler();

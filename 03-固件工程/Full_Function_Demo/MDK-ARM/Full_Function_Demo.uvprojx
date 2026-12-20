@@ -440,6 +440,16 @@
               <FilePath>../User/lights.c</FilePath>
             </File>
             <File>
+              <FileName>tof_protocol.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../User/tof_protocol.c</FilePath>
+            </File>
+            <File>
+              <FileName>tof.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../User/tof.c</FilePath>
+            </File>
+            <File>
               <FileName>fdcan.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Core/Src/fdcan.c</FilePath>

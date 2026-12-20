@@ -185,4 +185,7 @@ int imu_sample(Attitude *a);
 void imu_bias(float out[3]);
 void stand_boot(void);
 void stand_task(void *arg);
+/* 1 unless TRIPPED/LED_STOP.  R7 ToF warning is state-independent so it can
+ * be bench-tested with only the main board + sensor supply (no RC/motors). */
+int stand_tof_alert_enabled(void);
 #endif

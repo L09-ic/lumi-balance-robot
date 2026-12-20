@@ -43,7 +43,27 @@ int main(void)
     MX_UART5_Init();
     MX_FDCAN1_Init();
     MX_FDCAN2_Init();
-#if defined(FIXED_R30)
+#if defined(FIXED_R40)
+    printf("\r\nFIXED 120 mm | CH6 FAST R40 | IDLE Z BIAS | MANUAL MOTOR POWER | DMA %p\r\n", SBUS_GetRxBuffer());
+#elif defined(FIXED_R39)
+    printf("\r\nFIXED 120 mm | CH6 FAST R39 | START 16ms + TAIL 2ms | MANUAL MOTOR POWER | DMA %p\r\n", SBUS_GetRxBuffer());
+#elif defined(FIXED_R38)
+    printf("\r\nFIXED 120 mm | CH6 FAST R38 | PITCH TREND 2ms | MANUAL MOTOR POWER | DMA %p\r\n", SBUS_GetRxBuffer());
+#elif defined(FIXED_R37)
+    printf("\r\nFIXED 120 mm | CH6 FAST R37 | PAIR ASSIST 2ms | MANUAL MOTOR POWER | DMA %p\r\n", SBUS_GetRxBuffer());
+#elif defined(FIXED_R36)
+    printf("\r\nFIXED 120 mm | CH6 FAST R36 | WHEEL BREAKAWAY 2ms | MANUAL MOTOR POWER | DMA %p\r\n", SBUS_GetRxBuffer());
+#elif defined(FIXED_R35)
+    printf("\r\nFIXED 120 mm | CH6 FAST R35 | R33 TORQUE TRACE 2ms | MANUAL MOTOR POWER | DMA %p\r\n", SBUS_GetRxBuffer());
+#elif defined(FIXED_R34)
+    printf("\r\nFIXED 120 mm | CH6 FAST R34 | SPEED SCHEDULED LOAD | MANUAL MOTOR POWER | DMA %p\r\n", SBUS_GetRxBuffer());
+#elif defined(FIXED_R33)
+    printf("\r\nFIXED 120 mm | CH6 FAST R33 | ASSIST SHARE 0.27 | MANUAL MOTOR POWER | DMA %p\r\n", SBUS_GetRxBuffer());
+#elif defined(FIXED_R32)
+    printf("\r\nFIXED 120 mm | CH6 FAST R32 | LOW SPEED HOLD | MANUAL MOTOR POWER | DMA %p\r\n", SBUS_GetRxBuffer());
+#elif defined(FIXED_R31)
+    printf("\r\nFIXED 120 mm | CH6 FAST R31 | WHEEL SYNC | MANUAL MOTOR POWER | DMA %p\r\n", SBUS_GetRxBuffer());
+#elif defined(FIXED_R30)
     printf("\r\nFIXED 120 mm | CH6 FAST R30 | STATION KEEPING | MANUAL MOTOR POWER | DMA %p\r\n", SBUS_GetRxBuffer());
 #elif defined(FIXED_R29)
     printf("\r\nFIXED 120 mm | CH6 FAST R29 | LOW SPEED FEEDBACK | MANUAL MOTOR POWER | DMA %p\r\n", SBUS_GetRxBuffer());
