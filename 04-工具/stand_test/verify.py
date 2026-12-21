@@ -27,22 +27,24 @@ DEG = math.pi / 180
 def build(folder, *, fixed=False, replay_r9=False, replay_r10=False, replay_r11=False, revision=None):
     extra=[]
     if revision is not None:
-        assert fixed and revision in (22,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40)
+        assert fixed and revision in (22,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42)
         extra=["-DFIXED_R"+str(r) for r in (17,19,20,21,22)]
         if revision==25: extra+=["-DFIXED_R24","-DFIXED_R25"]
-        if revision in (28,29,30,31,32,33,34,35,36,37,38,39,40): extra+=["-DFIXED_R27","-DFIXED_R28"]
-        if revision in (29,30,31,32,33,34,35,36,37,38,39,40): extra.append("-DFIXED_R29")
-        if revision in (30,31,32,33,34,35,36,37,38,39,40): extra.append("-DFIXED_R30")
-        if revision in (31,32,33,34,35,36,37,38,39,40): extra.append("-DFIXED_R31")
-        if revision in (32,33,34,35,36,37,38,39,40): extra.append("-DFIXED_R32")
-        if revision in (33,34,35,36,37,38,39,40): extra.append("-DFIXED_R33")
+        if revision in (28,29,30,31,32,33,34,35,36,37,38,39,40,41,42): extra+=["-DFIXED_R27","-DFIXED_R28"]
+        if revision in (29,30,31,32,33,34,35,36,37,38,39,40,41,42): extra.append("-DFIXED_R29")
+        if revision in (30,31,32,33,34,35,36,37,38,39,40,41,42): extra.append("-DFIXED_R30")
+        if revision in (31,32,33,34,35,36,37,38,39,40,41,42): extra.append("-DFIXED_R31")
+        if revision in (32,33,34,35,36,37,38,39,40,41,42): extra.append("-DFIXED_R32")
+        if revision in (33,34,35,36,37,38,39,40,41,42): extra.append("-DFIXED_R33")
         if revision==34: extra.append("-DFIXED_R34")
-        if revision in (35,36,37,38,39,40): extra.append("-DFIXED_R35")
-        if revision in (36,37,38,39,40): extra.append("-DFIXED_R36")
-        if revision in (37,38,39,40): extra.append("-DFIXED_R37")
-        if revision in (38,39,40): extra.append("-DFIXED_R38")
-        if revision in (39,40): extra.append("-DFIXED_R39")
-        if revision==40: extra.append("-DFIXED_R40")
+        if revision in (35,36,37,38,39,40,41,42): extra.append("-DFIXED_R35")
+        if revision in (36,37,38,39,40,41,42): extra.append("-DFIXED_R36")
+        if revision in (37,38,39,40,41,42): extra.append("-DFIXED_R37")
+        if revision in (38,39,40,41,42): extra.append("-DFIXED_R38")
+        if revision in (39,40,41,42): extra.append("-DFIXED_R39")
+        if revision in (40,41,42): extra.append("-DFIXED_R40")
+        if revision in (41,42): extra.append("-DFIXED_R41")
+        if revision==42: extra.append("-DFIXED_R42")
         if revision in (26,27): extra.append("-DFIXED_R"+str(revision))
     gcc = os.environ.get("CC") or shutil.which("gcc") or r"E:\app\dev c++\Dev-Cpp\MinGW64\bin\gcc.exe"
     env = os.environ.copy()

@@ -63,7 +63,7 @@ if __name__=="__main__":
     import argparse
     parser=argparse.ArgumentParser()
     parser.add_argument("--push",action="store_true")
-    parser.add_argument("--revisions",type=int,nargs=2,default=(30,31),choices=(30,31,32,33,34,35,36,37,38,39,40))
+    parser.add_argument("--revisions",type=int,nargs=2,default=(30,31),choices=(30,31,32,33,34,35,36,37,38,39,40,41,42))
     parser.add_argument("--seconds",type=int,choices=(30,75),default=30)
     parser.add_argument("--high-friction",action="store_true",
                         help="use two extra breakaway settings for standing trials only")

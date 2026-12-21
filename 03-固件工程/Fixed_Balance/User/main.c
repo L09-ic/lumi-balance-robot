@@ -43,7 +43,11 @@ int main(void)
     MX_UART5_Init();
     MX_FDCAN1_Init();
     MX_FDCAN2_Init();
-#if defined(FIXED_R40)
+#if defined(FIXED_R42)
+    printf("\r\nFIXED 120 mm | CH6 FAST R42 | LAUNCH SYNC | EVENT 15mm | IDLE Z BIAS | MANUAL MOTOR POWER | DMA %p\r\n", SBUS_GetRxBuffer());
+#elif defined(FIXED_R41)
+    printf("\r\nFIXED 120 mm | CH6 FAST R41 | EVENT 15mm | IDLE Z BIAS | MANUAL MOTOR POWER | DMA %p\r\n", SBUS_GetRxBuffer());
+#elif defined(FIXED_R40)
     printf("\r\nFIXED 120 mm | CH6 FAST R40 | IDLE Z BIAS | MANUAL MOTOR POWER | DMA %p\r\n", SBUS_GetRxBuffer());
 #elif defined(FIXED_R39)
     printf("\r\nFIXED 120 mm | CH6 FAST R39 | START 16ms + TAIL 2ms | MANUAL MOTOR POWER | DMA %p\r\n", SBUS_GetRxBuffer());

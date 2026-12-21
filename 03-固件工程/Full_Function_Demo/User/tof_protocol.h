@@ -35,4 +35,14 @@ void Tof_WarningColor(uint16_t mm, uint8_t *r, uint8_t *g, uint8_t *b);
 /* Non-blocking buzzer gate: 1 = tone at this moment, 0 = silent. */
 int Tof_BuzzerPhase(uint32_t ms_since_alert, uint16_t mm);
 
+/* Zone layout helper for the two 30-LED side strips (R9).
+ * led_count: LEDs on this strip (30); front_leds/rear_leds: zone sizes;
+ * front_at_index0: 1 when pixel index 0 is at the robot's front, 0 when at
+ * the rear; is_front: 1 for the front zone, 0 for the rear zone.
+ * Returns the first pixel index and count of that zone.  Zones are clamped
+ * so they never overlap; a zero-sized zone returns count 0. */
+void Tof_ZoneRange(uint16_t led_count, uint16_t front_leds, uint16_t rear_leds,
+                   uint8_t front_at_index0, uint8_t is_front,
+                   uint16_t *first, uint16_t *count);
+
 #endif /* FULL_TOF_PROTOCOL_H */

@@ -199,3 +199,27 @@ int Tof_BuzzerPhase(uint32_t ms_since_alert, uint16_t mm)
     phase = ms_since_alert % period;
     return (phase < on) ? 1 : 0;
 }
+
+void Tof_ZoneRange(uint16_t led_count, uint16_t front_leds, uint16_t rear_leds,
+                   uint8_t front_at_index0, uint8_t is_front,
+                   uint16_t *first, uint16_t *count)
+{
+    uint16_t f = front_leds;
+    uint16_t r = rear_leds;
+
+    if (f > led_count) f = led_count;
+    if (r > (uint16_t)(led_count - f)) r = (uint16_t)(led_count - f);
+
+    if (is_front)
+    {
+        if (count) *count = f;
+        if (first) *first = (f == 0U) ? 0U :
+                            (front_at_index0 ? 0U : (uint16_t)(led_count - f));
+    }
+    else
+    {
+        if (count) *count = r;
+        if (first) *first = (r == 0U) ? 0U :
+                            (front_at_index0 ? (uint16_t)(led_count - r) : 0U);
+    }
+}

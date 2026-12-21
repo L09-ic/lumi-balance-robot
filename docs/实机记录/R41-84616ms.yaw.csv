@@ -1,0 +1,2 @@
+start_tick_ms,calibrated,cal_tick_ms,stop_ms,boot_urad_s,used_urad_s,hold_imu_fault,hold_ms,post_imu_fault,post_ms
+74521,1,61517,84616,-814,-457,0,0,6,84622

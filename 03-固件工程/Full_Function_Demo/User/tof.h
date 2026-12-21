@@ -14,6 +14,7 @@
 typedef struct
 {
     uint16_t distance_mm;   /* last valid frame's distance */
+    uint16_t filtered_mm;   /* 50% EMA of valid frames, for LED colour only */
     uint8_t confidence;     /* last valid frame's confidence */
     uint8_t online;         /* a valid frame arrived within the timeout */
     uint8_t valid;          /* online + range + confidence filter */
@@ -34,8 +35,11 @@ void Tof_Init(void);
 int Tof_Get(uint8_t channel, TofSample *out);
 
 /* Non-blocking buzzer warning, called periodically (10 ms) from AuxTask.
- * enabled should be 1 while the robot is READY/HOLD; alert enters at
- * <= TOF_FRONT_ALERT_ENTER_MM and releases above TOF_FRONT_ALERT_EXIT_MM. */
+ * enabled should be 1 while the robot is not TRIPPED/LED_STOP.  Each channel
+ * enters at <= TOF_FRONT_ALERT_ENTER_MM and releases above
+ * TOF_FRONT_ALERT_EXIT_MM; rear beep can be disabled via
+ * TOF_REAR_BUZZER_ENABLE.  Any active channel beeps (nearest one sets the
+ * fast/slow rhythm; the earliest active channel sets the phase). */
 void Tof_UpdateAlert(int enabled, uint32_t now);
 
 /* Called from the shared HAL_UART_ErrorCallback for non-UART5 instances

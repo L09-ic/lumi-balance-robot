@@ -163,7 +163,15 @@ static void track_ripple(float ramp)
 #ifndef FIXED_R39
 #error R40 requires R39
 #endif
+#ifdef FIXED_R41
+#ifdef FIXED_R42
+#define MOTION_REV "42"
+#else
+#define MOTION_REV "41"
+#endif
+#else
 #define MOTION_REV "40"
+#endif
 #elif defined(FIXED_R39)
 #ifndef FIXED_R38
 #error R39 requires R38
@@ -317,6 +325,69 @@ static StartRecord start_log[START_ROWS];
 static unsigned start_stored,start_pending;
 #endif
 
+#ifdef FIXED_R41
+/* CPU-only DTCM. No DMA, bulk clearing or in-loop serial formatting.
+   Keep the last 1500 ticks before the trigger, the trigger itself and
+   another 1000 ticks. Short runs retain only their actual samples. */
+#define EVENT_PRE 1500U
+#define EVENT_ROWS (EVENT_PRE+1U+1000U)
+typedef struct {
+    unsigned ms;
+    int16_t pitch,wy,path,speed,wl,wr;
+    int16_t lqr,yaw,comp,al,ar,dl,dr,sync;
+    int16_t tl,tr,fl,fr,weight,ramp,transfer_request,transfer;
+    uint16_t rotor[2]; /* raw CAN counts, no sign change or unwrap */
+} EventRecord;
+typedef char EventSizeCheck[(sizeof(EventRecord)==52U &&
+                              EVENT_ROWS*sizeof(EventRecord)<=0x20000U)?1:-1];
+#ifndef FIXED_HOST
+__attribute__((at(0x20000000),zero_init))
+#endif
+static EventRecord event_log[EVENT_ROWS];
+static struct {
+    unsigned trigger_ms,head,count,pending,header;
+} event41;
+
+static void reset_event(void)
+{
+    memset(&event41,0,sizeof(event41));
+    event41.header=1;
+}
+
+static void record_event(const TorqueTrace *t,float path,uint16_t left,uint16_t right)
+{
+    EventRecord *e;
+    if (event41.count==EVENT_ROWS) return;
+    e=&event_log[event41.head];
+    e->ms=t->ms; e->pitch=t->pitch; e->wy=t->wy; e->path=t->path;
+    e->speed=t->speed; e->wl=t->wl; e->wr=t->wr;
+    e->lqr=t->lqr; e->yaw=t->yaw; e->comp=t->comp;
+    e->al=t->al; e->ar=t->ar; e->dl=t->dl; e->dr=t->dr; e->sync=t->sync;
+    e->tl=t->tl; e->tr=t->tr; e->fl=t->fl; e->fr=t->fr;
+    e->weight=t->weight; e->ramp=t->ramp;
+    e->transfer_request=t->transfer_request; e->transfer=t->transfer;
+    e->rotor[0]=left; e->rotor[1]=right;
+    if (++event41.head==EVENT_ROWS) event41.head=0;
+    if (!event41.trigger_ms && t->ms>=15000U && fabsf(path)>=0.015f)
+        event41.trigger_ms=t->ms;
+    if (event41.trigger_ms || event41.count<EVENT_PRE) event41.count++;
+    if (event41.trigger_ms) event41.pending=event41.count;
+}
+
+static void replay_event(void)
+{
+    const EventRecord *e=&event_log[(event41.head+EVENT_ROWS-event41.pending)%EVENT_ROWS];
+    snprintf(report,sizeof(report),
+        "E" MOTION_REV ",%u,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%u,%u\r\n",
+        e->ms,e->pitch,e->wy,e->path,e->speed,e->wl,e->wr,
+        e->lqr,e->yaw,e->comp,e->al,e->ar,e->dl,e->dr,e->sync,
+        e->tl,e->tr,e->fl,e->fr,e->weight,e->ramp,e->transfer_request,e->transfer,
+        (unsigned)e->rotor[0],(unsigned)e->rotor[1]);
+    cursor=0;
+    event41.pending--;
+}
+#endif
+
 static void record_trace(float ramp)
 {
     TorqueTrace *t=&torque_trace[trace_head];
@@ -351,6 +422,9 @@ static void record_trace(float ramp)
         s->early_speed=milli(bal.early_speed);
         start_pending=start_stored;
     }
+#endif
+#ifdef FIXED_R41
+    record_event(t,bal.path,driver[LW].p,driver[RW].p);
 #endif
     if (++trace_head==TRACE_SIZE) trace_head=0;
     if (trace_stored<TRACE_SIZE) trace_stored++;
@@ -478,6 +552,15 @@ static void replay_motion(void)
             return;
         }
 #endif
+#ifdef FIXED_R41
+        if (event41.header) {
+            snprintf(report,sizeof(report),"D" MOTION_REV ",%u,%u,%u\r\n",
+                     yaw_run.begin,event41.trigger_ms,event41.trigger_ms?event41.count:0U);
+            cursor=0;
+            event41.header=0;
+            return;
+        }
+#endif
         if (trend_pending) {
             const Trend *t=&trend[(trend_head+TREND_SIZE-trend_pending)%TREND_SIZE];
 #ifdef FIXED_R40
@@ -499,6 +582,9 @@ static void replay_motion(void)
 #ifdef FIXED_R35
 #ifdef FIXED_R39
         else if (start_pending) replay_start();
+#endif
+#ifdef FIXED_R41
+        else if (event41.pending) replay_event();
 #endif
         else if (trace_pending) replay_trace();
 #endif
@@ -933,6 +1019,9 @@ static void step(uint32_t now)
         head=stored=history_pending=0;
 #ifdef FIXED_R35
         trace_head=trace_stored=trace_pending=0;
+#ifdef FIXED_R41
+        reset_event();
+#endif
 #ifdef FIXED_R39
         start_stored=start_pending=0;
 #endif

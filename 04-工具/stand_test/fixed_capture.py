@@ -1,4 +1,4 @@
-"""Listen to the R10/R11/R12/R27/R28/R29/R30/R31/R32/R33/R34/R35/R36/R37/R38/R39/R40 post-stop dump or convert an existing UART log."""
+"""Listen to the R10/R11/R12/R27/R28/R29/R30/R31/R32/R33/R34/R35/R36/R37/R38/R39/R40/R41/R42 post-stop dump or convert an existing UART log."""
 import argparse
 import csv
 from contextlib import ExitStack
@@ -12,7 +12,7 @@ FIELDS = ("ms pitch_mrad wy_mrad_s theta_mrad rate_mrad_s path_mm speed_mm_s "
 R27_EXTRA = ("step_l_mNm step_r_mNm flips_l flips_r span_l_mrad_s span_r_mrad_s").split()
 COLUMNS = FIELDS + R27_EXTRA
 WIDTH = {b"R10":14, b"R11":len(FIELDS), b"R12":len(FIELDS), b"R27":len(COLUMNS), b"R28":len(COLUMNS), b"R29":len(COLUMNS),
-         b"R30":len(COLUMNS), b"R31":len(COLUMNS), b"R32":len(COLUMNS), b"R33":len(COLUMNS), b"R34":len(COLUMNS), b"R35":len(COLUMNS), b"R36":len(COLUMNS), b"R37":len(COLUMNS), b"R38":len(COLUMNS), b"R39":len(COLUMNS), b"R40":len(COLUMNS)}
+         b"R30":len(COLUMNS), b"R31":len(COLUMNS), b"R32":len(COLUMNS), b"R33":len(COLUMNS), b"R34":len(COLUMNS), b"R35":len(COLUMNS), b"R36":len(COLUMNS), b"R37":len(COLUMNS), b"R38":len(COLUMNS), b"R39":len(COLUMNS), b"R40":len(COLUMNS), b"R41":len(COLUMNS), b"R42":len(COLUMNS)}
 TREND = "ms path_mm min_mm max_mm peak_speed_mm_s pitch_mrad theta_mrad yaw_mrad trim_mm".split()
 TREND31 = TREND + "left_mm right_mm half_diff_mNm sync_mNm left_only right_only".split()
 
@@ -31,7 +31,9 @@ TRACE36 = TRACE35 + ["transfer_request_mNm", "transfer_mNm"]
 
 
 TRACE37 = TRACE36 + ["pair_cut_l_mNm", "pair_cut_r_mNm"]
-TRACE_SCHEMAS = {b"Q35":TRACE35, b"Q36":TRACE36, b"Q37":TRACE37, b"Q38":TRACE37, b"Q39":TRACE37, b"Q40":TRACE37}
+TRACE_SCHEMAS = {b"Q35":TRACE35, b"Q36":TRACE36, b"Q37":TRACE37, b"Q38":TRACE37, b"Q39":TRACE37, b"Q40":TRACE37, b"Q41":TRACE37, b"Q42":TRACE37}
+EVENT41 = TRACE36 + ["left_rotor_raw", "right_rotor_raw"]
+TRIGGER41 = ["start_tick_ms", "trigger_ms", "samples"]
 START39 = TRACE37 + ["theta_mrad","trim_mm","yaw_mrad","early_speed_mm_s"]
 
 
@@ -42,6 +44,8 @@ def capture(lines, dest):
     trace_run = 0
     start_writer = start_last = None
     start_run = 0
+    trigger_writer = event_writer = event_last = None
+    event_run = 0
     yaw_writer = None
     slow_writer = None
     slow_last = None
@@ -57,7 +61,36 @@ def capture(lines, dest):
             raw.write(line)
             raw.flush()
             tag = line.partition(b",")[0]
-            if tag == b"Y40":
+            if tag in (b"D41", b"E41", b"D42", b"E42"):
+                try:
+                    data = [int(n) for n in line.strip().split(b",")[1:]]
+                except ValueError:
+                    continue
+                if tag in (b"D41", b"D42"):
+                    if len(data) != len(TRIGGER41):
+                        continue
+                    if trigger_writer is None:
+                        descriptor = stack.enter_context(dest.with_suffix(".trigger.csv").open(
+                            "x", encoding="utf-8", newline=""))
+                        trigger_writer = csv.writer(descriptor)
+                        trigger_writer.writerow(["dump"] + TRIGGER41)
+                    event_run += 1
+                    event_last = None
+                    trigger_writer.writerow([event_run] + data)
+                    descriptor.flush()
+                elif len(data) == len(EVENT41):
+                    if event_writer is None:
+                        events = stack.enter_context(dest.with_suffix(".event.csv").open(
+                            "x", encoding="utf-8", newline=""))
+                        event_writer = csv.writer(events)
+                        event_writer.writerow(["dump"] + EVENT41)
+                    if event_last is not None and data[0]-event_last != 2:
+                        print("Check event gap", event_last, "->", data[0], flush=True)
+                    event_last = data[0]
+                    event_writer.writerow([event_run] + data)
+                    events.flush()
+                continue
+            if tag in (b"Y40", b"Y41", b"Y42"):
                 try:
                     rec = [int(n) for n in line.strip().split(b",")[1:]]
                 except ValueError:
@@ -72,7 +105,7 @@ def capture(lines, dest):
                 yaw_writer.writerow(rec)
                 yaw_file.flush()
                 continue
-            if tag in (b"S39", b"S40"):
+            if tag in (b"S39", b"S40", b"S41", b"S42"):
                 try:
                     rec = [int(n) for n in line.strip().split(b",")[1:]]
                 except ValueError:
@@ -113,8 +146,8 @@ def capture(lines, dest):
                 trace_writer.writerow([trace_run]+rec+[""]*(len(TRACE37)-len(rec)))
                 trace_file.flush()
                 continue
-            if tag in (b"T30", b"T31", b"T32", b"T33", b"T34", b"T35", b"T36", b"T37", b"T38", b"T39", b"T40"):
-                columns = TREND if tag == b"T30" else (TREND40 if tag == b"T40" else TREND31)
+            if tag in (b"T30", b"T31", b"T32", b"T33", b"T34", b"T35", b"T36", b"T37", b"T38", b"T39", b"T40", b"T41", b"T42"):
+                columns = TREND if tag == b"T30" else (TREND40 if tag in (b"T40", b"T41", b"T42") else TREND31)
                 try:
                     rec = [int(n) for n in line.strip().split(b",")[1:]]
                 except ValueError:

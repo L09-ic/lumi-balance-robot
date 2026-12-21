@@ -10,6 +10,7 @@ typedef struct
     TofParser parser;
     uint8_t rx_byte;
     uint16_t last_mm;
+    uint16_t filtered_mm;
     uint8_t last_conf;
     uint32_t last_ok_tick;
     uint8_t have_frame;
@@ -17,8 +18,8 @@ typedef struct
 } TofChannel;
 
 static TofChannel s_ch[2];
-static uint8_t s_alert_active;
-static uint32_t s_alert_start;
+static uint8_t s_alert_active[2];
+static uint32_t s_alert_start[2];
 static uint8_t s_beep_on;
 
 static int channel_for_uart(const UART_HandleTypeDef *h)
@@ -43,8 +44,8 @@ static void rx_start(int ch)
 void Tof_Init(void)
 {
     memset(s_ch, 0, sizeof(s_ch));
-    s_alert_active = 0U;
-    s_alert_start = 0U;
+    memset(s_alert_active, 0, sizeof(s_alert_active));
+    memset(s_alert_start, 0, sizeof(s_alert_start));
     s_beep_on = 0U;
 
     if (TOF_UART7_IS_FRONT)
@@ -76,6 +77,7 @@ int Tof_Get(uint8_t channel, TofSample *out)
     c = &s_ch[channel];
 
     out->distance_mm = c->last_mm;
+    out->filtered_mm = c->filtered_mm;
     out->confidence = c->last_conf;
     out->frames = c->parser.frames_ok;
     out->bad_frames = c->parser.frames_bad;
@@ -111,6 +113,10 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
     c = &s_ch[ch];
     if (TofParser_Feed(&c->parser, c->rx_byte, &mm, &conf))
     {
+        if (!c->have_frame)
+            c->filtered_mm = mm;
+        else
+            c->filtered_mm = (uint16_t)(((uint32_t)c->filtered_mm + mm + 1U) / 2U);
         c->last_mm = mm;
         c->last_conf = conf;
         c->last_ok_tick = HAL_GetTick();
@@ -134,51 +140,70 @@ void Tof_OnUartError(UART_HandleTypeDef *huart)
 
 void Tof_UpdateAlert(int enabled, uint32_t now)
 {
-    TofSample f;
-    int online = Tof_Get(TOF_CH_FRONT, &f);
+    uint8_t ch;
+    uint8_t any=0U,have_start=0U;
+    uint16_t nearest=0xFFFFU;
+    uint32_t start=0U;
 
-    if (!enabled || !online || !f.valid)
+    for (ch=0U; ch<2U; ch++)
     {
-        s_alert_active = 0U;
+        TofSample s;
+        int online;
+        uint16_t d;
+
+        if (!enabled || (ch==TOF_CH_REAR && TOF_REAR_BUZZER_ENABLE==0U))
+        {
+            s_alert_active[ch]=0U;
+            continue;
+        }
+        online=Tof_Get(ch,&s);
+        if (!online || !s.valid)
+        {
+            s_alert_active[ch]=0U;
+            continue;
+        }
+        d=s.distance_mm;
+        if (d <= TOF_FRONT_ALERT_ENTER_MM)
+        {
+            if (!s_alert_active[ch])
+            {
+                s_alert_active[ch]=1U;
+                s_alert_start[ch]=now;
+            }
+        }
+        else if (d > TOF_FRONT_ALERT_EXIT_MM)
+        {
+            s_alert_active[ch]=0U;
+        }
+        if (!s_alert_active[ch]) continue;
+
+        any=1U;
+        if (!have_start || (int32_t)(s_alert_start[ch]-start)<0)
+        {
+            start=s_alert_start[ch];
+            have_start=1U;
+        }
+        if (d<nearest) nearest=d;
+    }
+
+    if (!any)
+    {
         if (s_beep_on)
         {
             Buzzer_Off();
-            s_beep_on = 0U;
+            s_beep_on=0U;
         }
         return;
     }
 
-    if (f.distance_mm <= TOF_FRONT_ALERT_ENTER_MM)
-    {
-        if (!s_alert_active)
-        {
-            s_alert_active = 1U;
-            s_alert_start = now;
-        }
-    }
-    else if (f.distance_mm > TOF_FRONT_ALERT_EXIT_MM)
-    {
-        s_alert_active = 0U;
-    }
-
-    if (!s_alert_active)
-    {
-        if (s_beep_on)
-        {
-            Buzzer_Off();
-            s_beep_on = 0U;
-        }
-        return;
-    }
-
-    if (Tof_BuzzerPhase(now - s_alert_start, f.distance_mm))
+    if (Tof_BuzzerPhase(now-start, nearest))
     {
         Buzzer_Tone(TOF_BEEP_HZ);
-        s_beep_on = 1U;
+        s_beep_on=1U;
     }
     else
     {
         Buzzer_Off();
-        s_beep_on = 0U;
+        s_beep_on=0U;
     }
 }

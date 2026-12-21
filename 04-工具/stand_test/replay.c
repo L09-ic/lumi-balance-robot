@@ -91,8 +91,53 @@ void probe_breakaway(float *io)
     io[12]=out[LW]; io[13]=out[RW];
 }
 #endif
+#ifdef FIXED_R42
+/* Inputs use the real update order: fixed_assist updates filtered speeds
+   before fixed_sync. Compare two identical frames with and without history. */
+void probe_launch(float *io)
+{
+    Balance b,old;
+    Sample s;
+    float a[N]={0},c[N]={0};
+    memset(&b,0,sizeof(b));
+    memset(&s,0,sizeof(s));
+    b.settle=io[0]; b.near_origin=io[1]; b.yaw=io[2];
+    b.request[0]=io[3]; b.request[1]=io[4];
+    b.rolling[0]=s.vel[LW]=io[5]; b.rolling[1]=s.vel[RW]=io[6];
+    b.slow_speed[0]=fabsf(io[5]); b.slow_speed[1]=fabsf(io[6]);
+    b.assist[0]=io[7]; b.assist[1]=io[8];
+    a[LW]=c[LW]=io[9]; a[RW]=c[RW]=io[10];
+    old=b;
+    b.pause_ticks=(uint8_t)io[11]; b.launch_ticks=(uint8_t)io[12];
+    io[13]=fixed_sync(&old,&s,c);
+    io[14]=fixed_sync(&b,&s,a);
+    io[15]=a[LW]; io[16]=a[RW];
+    io[17]=b.pause_ticks; io[18]=b.launch_ticks;
+    io[19]=b.transfer_request; io[20]=b.transfer;
+}
+
+/* Feed logged R41 values to the production window and attenuation code. */
+void replay_launch(float *io)
+{
+    static Balance b;
+    Sample s;
+    memset(&s,0,sizeof(s));
+    if (io[0]) memset(&b,0,sizeof(b));
+    b.settle=1.f; b.near_origin=io[1];
+    s.vel[LW]=io[2]; s.vel[RW]=io[3];
+    b.slow_speed[0]+=.25f*(fabsf(io[2])-b.slow_speed[0]);
+    b.slow_speed[1]+=.25f*(fabsf(io[3])-b.slow_speed[1]);
+    launch_window(&b,&s);
+    b.transfer_request=io[4];
+    b.request[0]=io[5]; /* sign from filtered left request */
+    io[9]=b.near_origin>0.f?b.near_origin*launch_relief(&b,io[6]/b.near_origin,io[7],io[8]):0.f;
+}
+#endif
 float read_speed(int i) {return sample.vel[i];}
 float read_path(void) {return bal.path;}
+#ifdef FIXED_R41
+void set_estimated_path(float x) {bal.path=x;}
+#endif
 #ifdef FIXED_R39
 float read_early_speed(void) {return bal.early_speed;}
 #endif

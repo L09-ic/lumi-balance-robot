@@ -10,6 +10,8 @@ Covers:
   * green->red distance gradient, red at 100 mm / 70 mm
   * buzzer entry <=100 mm, release >120 mm, 80/120 ms pulse, fast <=70 mm
   * UART error recovery / re-arm
+  * R9: front/rear LED zone mapping (15+15 per 30-LED strip, orientation) and
+    rear-channel alert (USART10) with the same hysteresis/beep rhythm
 
 Run:
   .\\04-工具\\wheel_sim\\.venv\\Scripts\\python.exe -X utf8 04-工具\\stand_test\\verify_tof.py
@@ -189,6 +191,7 @@ int main(void)
     CHECK(Tof_Get(TOF_CH_FRONT, &f) == 1 && f.valid == 1 &&
           f.distance_mm == 299 && f.confidence == 100 && f.frames == 2,
           "real 299/100 (3-digit confidence) accepted");
+    CHECK(f.filtered_mm == 313, "R11 LED EMA: (327+299+1)/2 = 313 (got %u)", f.filtered_mm);
 
     /* 2. USART10 = rear. */
     s_tick = 1010U;
@@ -254,6 +257,32 @@ int main(void)
         }
     }
 
+    /* 6b. R9 zone mapping: each 30-LED strip has 15 front + 15 rear LEDs. */
+    {
+        uint16_t first = 999, count = 999;
+        CHECK(TOF_FRONT_ZONE_LEDS == 5 && TOF_REAR_ZONE_LEDS == 5, "R10 config: 5 front + 5 rear");
+        Tof_ZoneRange(30, TOF_FRONT_ZONE_LEDS, TOF_REAR_ZONE_LEDS, 1, 1, &first, &count);
+        CHECK(first == 0 && count == 5, "R10 front zone = LEDs 0..4");
+        Tof_ZoneRange(30, TOF_FRONT_ZONE_LEDS, TOF_REAR_ZONE_LEDS, 1, 0, &first, &count);
+        CHECK(first == 25 && count == 5, "R10 rear zone = LEDs 25..29");
+        Tof_ZoneRange(30, 15, 15, 1, 1, &first, &count);
+        CHECK(first == 0 && count == 15, "front zone: index0 is front");
+        Tof_ZoneRange(30, 15, 15, 1, 0, &first, &count);
+        CHECK(first == 15 && count == 15, "rear zone: index0 is front");
+        Tof_ZoneRange(30, 15, 15, 0, 1, &first, &count);
+        CHECK(first == 15 && count == 15, "front zone when strip reversed");
+        Tof_ZoneRange(30, 15, 15, 0, 0, &first, &count);
+        CHECK(first == 0 && count == 15, "rear zone when strip reversed");
+        Tof_ZoneRange(30, 10, 8, 1, 1, &first, &count);
+        CHECK(first == 0 && count == 10, "front zone 10 LEDs");
+        Tof_ZoneRange(30, 10, 8, 1, 0, &first, &count);
+        CHECK(first == 22 && count == 8, "rear zone 8 LEDs at far end");
+        Tof_ZoneRange(30, 25, 20, 1, 0, &first, &count);
+        CHECK(first == 25 && count == 5, "rear zone clamped to avoid overlap");
+        Tof_ZoneRange(30, 0, 0, 1, 1, &first, &count);
+        CHECK(count == 0, "zero-sized zone");
+    }
+
     /* 7. Buzzer: enters at <=100 mm, hysteresis exit >120 mm, 80/120 ms pulse. */
     s_tone = 0; s_tone_calls = 0; s_off_calls = 0;
     front_at(2000U, 500, 60); Tof_UpdateAlert(1, 2000U); CHECK(!s_tone, "500 mm no beep");
@@ -291,6 +320,22 @@ int main(void)
        complete frame must be accepted again. */
     deliver(0, " 321, 44\n");
     CHECK(Tof_Get(TOF_CH_FRONT, &f) == 1 && f.distance_mm == 321 && f.confidence == 44, "resync after truncated frame");
+
+    /* 12. R9: rear channel (USART10) also alerts.  Front is offline at 7000 ms. */
+    s_tone = 0;
+    s_tick = 7000U;
+    deliver(1, " 80, 100\n");
+    Tof_UpdateAlert(1, 7000U);
+    CHECK(s_tone, "rear 80 mm beeps");
+    s_tick = 7079U; Tof_UpdateAlert(1, 7079U); CHECK(s_tone, "rear elapsed 79 on");
+    s_tick = 7080U; Tof_UpdateAlert(1, 7080U); CHECK(!s_tone, "rear elapsed 80 off");
+    s_tick = 7210U; deliver(1, " 125, 100\n"); Tof_UpdateAlert(1, 7210U);
+    CHECK(!s_tone, "rear 125 mm releases");
+    s_tick = 8000U; deliver(1, " 70, 100\n"); Tof_UpdateAlert(1, 8000U);
+    CHECK(s_tone, "rear 70 mm enters fast");
+    s_tick = 8044U; Tof_UpdateAlert(1, 8044U); CHECK(s_tone, "rear fast elapsed 44 on");
+    s_tick = 8045U; Tof_UpdateAlert(1, 8045U); CHECK(!s_tone, "rear fast elapsed 45 off");
+    Tof_UpdateAlert(0, 8050U); CHECK(!s_tone, "disabled silences rear");
 
     if (failures == 0)
     {

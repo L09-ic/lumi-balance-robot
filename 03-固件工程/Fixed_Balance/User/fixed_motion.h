@@ -270,6 +270,41 @@ static inline float breakaway_transfer(const Balance *b)
     return 0.030f*dir*assist_fraction((demand-0.020f)/0.060f)*(left-right);
 }
 #endif
+#ifdef FIXED_R42
+/* At 500 Hz, remember a paired pause of at least 200 ms. Re-arm only
+   after another pause. Stop as soon as both filtered speeds are up. */
+#define LAUNCH_PAUSE_TICKS 100U
+static inline void launch_window(Balance *b,const Sample *s)
+{
+    if (b->settle<1.f || b->near_origin<=0.f) {
+        b->pause_ticks=b->launch_ticks=0;
+        return;
+    }
+    if (b->launch_ticks) --b->launch_ticks;
+    if (fabsf(s->vel[LW])<0.12f && fabsf(s->vel[RW])<0.12f) {
+        if (b->pause_ticks<LAUNCH_PAUSE_TICKS) ++b->pause_ticks;
+        if (b->pause_ticks==LAUNCH_PAUSE_TICKS) b->launch_ticks=0;
+    } else {
+        if (b->pause_ticks==LAUNCH_PAUSE_TICKS) b->launch_ticks=60U;
+        b->pause_ticks=0;
+    }
+    if (b->slow_speed[0]>=0.30f && b->slow_speed[1]>=0.30f)
+        b->launch_ticks=0;
+}
+
+/* R36's signed request already checks common demand, lagging hub,
+   rolling direction and yaw. After the headroom clamp, only attenuate
+   residual sync favouring the moving side. Never reverse that term. */
+static inline float launch_relief(const Balance *b,float diff,float l,float r)
+{
+    float q=b->transfer_request, cut, dir=b->request[0]>=0.f?1.f:-1.f;
+    if (!b->launch_ticks || diff*q>=0.f || dir*l<=0.f || dir*r<=0.f)
+        return 0.f;
+    cut=0.5f*fabsf(diff);
+    if (cut>0.020f) cut=0.020f;
+    return cut*(q/0.030f)*assist_fraction(b->launch_ticks/20.f);
+}
+#endif
 static inline float fixed_sync(Balance *b,const Sample *s,float out[N])
 {
     float left=R13_LEFT_FWD_CAP-fabsf(out[LW]);
@@ -279,6 +314,9 @@ static inline float fixed_sync(Balance *b,const Sample *s,float out[N])
 #ifdef FIXED_R36
     float original;
     b->transfer_request=b->transfer=0.f;
+#endif
+#ifdef FIXED_R42
+    launch_window(b,s);
 #endif
     if (room<=0.f || b->near_origin<=0.f) return 0.f;
     if (room>SYNC_CAP) room=SYNC_CAP;
@@ -298,6 +336,13 @@ static inline float fixed_sync(Balance *b,const Sample *s,float out[N])
 #endif
     if (diff>room) diff=room;
     if (diff< -room) diff=-room;
+#ifdef FIXED_R42
+    {
+        float change=launch_relief(b,diff,out[LW],out[RW]);
+        diff+=change;
+        b->transfer_request+=change; /* log full R36 + R42 request */
+    }
+#endif
     diff*=b->near_origin;
 #ifdef FIXED_R36
     b->transfer=diff-original*b->near_origin;

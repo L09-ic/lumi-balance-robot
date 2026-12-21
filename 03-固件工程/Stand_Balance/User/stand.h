@@ -147,6 +147,9 @@ typedef struct {
 #endif
 #ifdef FIXED_R39
     float early_speed; /* startup contribution to x[3], m/s */
+#ifdef FIXED_R42
+    uint8_t pause_ticks, launch_ticks;
+#endif
 #endif
 } Balance;
 

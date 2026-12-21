@@ -67,12 +67,16 @@
 - **R7 起除 TRIPPED/LED_STOP（红灯停机）外，任何状态都提示**，只上主控+模组 5V（不用遥控/电机动力）即可测。
 - **R8 起解析真实置信度 100 / 3 位 ASCII**（前序 `dm-mc02-laser-test` 实机测试已确认：UART7=PE7、USART10=PE2、
   115200 8N1、PC15 5V 下两路正常，约 94 fps）。
-- 前方 UART7 测距触发**前端灯带绿→红渐变**（默认两条 30 颗灯带 PA00/PA02 都按前端提示变色，
-  `TOF_FRONT_LED_MASK` 可选只驱动一条），距离 ≤ `TOF_FRONT_WARN_NEAR_MM`（默认 100 mm）为纯红。
-- 前方距离 ≤ `TOF_FRONT_ALERT_ENTER_MM`（默认 100 mm）时蜂鸣器脉冲提示；> `TOF_FRONT_ALERT_EXIT_MM`（120 mm）
-  退出（回差防抖）。更近同样红色/蜂鸣；传感器失联/低置信度不报警（保持状态色）。
-- 后方 USART10 同样解析，在 `[TOF]` 遥测里显示；当前不驱动灯带/蜂鸣器（预留后方提示）。
-- 详细阈值、颜色、蜂鸣节奏见 `tof_config.h`；固件 README 有专门章节。
+- **R9–R11 灯带分区**：PA00/PA02 两条 30 颗侧灯带各分前/后段（**R10：前 5/后 5**，`TOF_FRONT_ZONE_LEDS`/`TOF_REAR_ZONE_LEDS`；中间 20 颗状态色）。
+  **前传感器 UART7 只驱动两条灯带的前段，后传感器 USART10 只驱动两条灯带的后段**；距离 1 m→10 cm 绿→红，
+  ≤100 mm 纯红；未报警段保持状态色（MONITOR 黄/READY 蓝/HOLD 绿）。
+- 前/后距离 ≤ `TOF_FRONT_ALERT_ENTER_MM`（100 mm）时蜂鸣器脉冲提示，>120 mm 退出（20 mm 回差），≤70 mm 加速；
+  `TOF_REAR_BUZZER_ENABLE=0` 可关后传感器蜂鸣；传感器失联/低置信度不报警。
+- **方向**：默认每条灯带 LED 0..4 是车头端、25..29 是车尾端；某条灯带 DIN 装反时改
+  `TOF_STRIP1_FRONT_AT_INDEX0`（PA00）/`TOF_STRIP2_FRONT_AT_INDEX0`（PA02）为 0。
+- **R11 减少闪烁**：灯光颜色用 `filtered_mm`（50% EMA，仅灯光）、量化 8 阶、动态更新最多 25 Hz 且每次 2 帧；
+  仍闪可改 `TOF_LED_UPDATE_MS`（40→60/80）或 `TOF_LED_COLOR_STEP`（8→16）。
+- 详细阈值、颜色、分区长度/方向、蜂鸣节奏见 `tof_config.h`；固件 README 有专门章节。
 
 ## 5. 目录/文件索引
 

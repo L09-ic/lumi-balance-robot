@@ -26,7 +26,7 @@
 | SBUS 十通道遥控 | `03-固件工程/SBUS_RC_Test` | 已实机验证 |
 | 原地站立 | [Stand_Balance](03-固件工程/Stand_Balance/README.md) | 已编译和离线验证，未上车 |
 | 定腿长平衡 R30 | [Fixed_Balance](03-固件工程/Fixed_Balance/README.md) | 已编译、离线回归通过；用户反馈 R30 已基本平衡，作为全功能 demo 基线 |
-| **全功能 demo（R30 + 3 m/s 前后/转向/腿长 + ToF 避障提示 + 灯带/电池/SBUS/蜂鸣器 + FreeRTOS）** | [Full_Function_Demo](03-固件工程/Full_Function_Demo/README.md) | **R8**：R5 运动基线 + **TinyF 前后 ToF 提示**——UART7(PE7)=前、USART10(PE2)=后（115200 8N1）；前方 <1 m 前端灯带绿→红渐变，≤10 cm 纯红+蜂鸣（≤7 cm 加速），>12 cm 解除；除 TRIPPED/LED_STOP 外全状态提示；**修真正根因：实测置信度 100/3 位（约 94 fps）此前被按 0–62/2 位当坏帧**；`[TOF]` 看 `conf=100`、`frames≈94/s`、`bytes`；后方仅遥测；模组资料在 [TinyF 资料](02-硬件资料/传感器/TinyF激光测距模组/README.md)；编译 0/0、主机 26/26、`verify_tof` 通过；**R8 未实机** |
+| **全功能 demo（R30 + 3 m/s 前后/转向/腿长 + ToF 避障提示 + 灯带/电池/SBUS/蜂鸣器 + FreeRTOS）** | [Full_Function_Demo](03-固件工程/Full_Function_Demo/README.md) | **R11**：R5 运动基线 + **TinyF 前后分区提示（前 5/后 5）**——UART7(PE7)=前、USART10(PE2)=后（115200 8N1，实测置信度 100/3 位、约 94 fps）；两条 30 颗侧灯带各分**前 5 + 后 5**（中间 20 颗状态色）：前传感器只亮前 5 颗、后传感器只亮后 5 颗并蜂鸣；1 m→10 cm 绿→红，≤10 cm 纯红+蜂鸣；除 TRIPPED/LED_STOP 外全状态提示；**R11 灯光 EMA + 8 阶颜色量化 + 25 Hz 限速/2 帧连发，减少闪烁**；`[TOF]` 看 `conf=100`、`frames≈94/s`；编译 0/0、主机 26/26、`verify_tof` 通过；**R11 未实机** |
 
 细节和遗留问题见 [`docs/项目现状与待办.md`](docs/项目现状与待办.md)。
 

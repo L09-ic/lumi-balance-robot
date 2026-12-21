@@ -7,7 +7,7 @@
  * Two modules: UART7 (PE7 RX, "串口7") and USART10 (PE2 RX, "串口10").
  * Default wiring: UART7 = FRONT, USART10 = REAR.
  * TinyF UART: 115200 bps, 8N1, ASCII frame " DDDD, CC\n" (distance mm,
- * confidence 0..62), 30 Hz default.
+ * confidence 0..100 in practice; manual says 0..62), ~94 fps on this batch.
  * ========================================================================== */
 
 #define TOF_UART_BAUD               115200U
@@ -42,17 +42,42 @@
 #define TOF_FRONT_ALERT_ENTER_MM    100U
 #define TOF_FRONT_ALERT_EXIT_MM     120U
 
-/* R7: the warning is active in every state except TRIPPED/LED_STOP.
+/* R7/R9: the warning is active in every state except TRIPPED/LED_STOP.
  * This lets you test the ToF lights/buzzer with only the main board + sensor
  * 5 V (no SBUS link and no motor power; MONITOR/READY both work).  Only a
  * real stop/fault (TRIPPED / LED_STOP) suppresses the warning. */
 
-/* Which 30-LED strips show the FRONT warning gradient:
- *   bit 0 = PA00 / TIM2_CH1 / g_strip_ambient1
- *   bit 1 = PA02 / TIM2_CH3 / g_strip_ambient2
- * Both strips have been state/ambient lights; default 0x03 drives both.  If
- * only one of them is physically at the front, use 0x01 or 0x02. */
-#define TOF_FRONT_LED_MASK          0x03U
+/* R9 zone mapping: the two 30-LED side strips (PA00/PA02) each have a FRONT
+ * zone and a REAR zone along the robot's length.  The front UART7 sensor
+ * recolours only the front zone of each strip; the rear USART10 sensor
+ * recolours only the rear zone.  Unaffected zones keep the normal state colour.
+ *
+ * R10 (user request): first 5 LEDs = front end, last 5 = rear end; the middle
+ * 20 LEDs stay state-coloured.  Change these two values if a different count
+ * is wanted (sum <= 30).  If a strip is mounted with its DIN/index 0 at the
+ * REAR, set that strip's FRONT_AT_INDEX0 to 0. */
+#define TOF_FRONT_ZONE_LEDS         5U
+#define TOF_REAR_ZONE_LEDS          5U
+#define TOF_STRIP1_FRONT_AT_INDEX0  1U   /* PA00 / g_strip_ambient1 */
+#define TOF_STRIP2_FRONT_AT_INDEX0  1U   /* PA02 / g_strip_ambient2 */
+
+/* R9: rear obstacle also triggers the same buzzer pattern ("后端同理").
+ * Set to 0 if only the front sensor should beep. */
+#define TOF_REAR_BUZZER_ENABLE      1U
+
+/* R11 LED flicker control -------------------------------------------------
+ * The sensors deliver ~94 frames/s, and raw distance jitter was changing the
+ * LED colour (and re-sending 3 copies) on nearly every frame; that also
+ * flooded the single-wire LED bus and made the strips flicker.
+ *   - Tof_Get().filtered_mm is a 50% EMA of the last raw frames, used only
+ *     for the LED colour (telemetry and buzzer still use the raw value);
+ *   - warning colours are quantised to TOF_LED_COLOR_STEP steps;
+ *   - dynamic warning updates are rate-limited to one per TOF_LED_UPDATE_MS
+ *     and sent with TOF_LED_WARN_COPIES frames instead of 3.
+ * Raise TOF_LED_UPDATE_MS / TOF_LED_COLOR_STEP for even calmer strips. */
+#define TOF_LED_UPDATE_MS           40U
+#define TOF_LED_COLOR_STEP          8U
+#define TOF_LED_WARN_COPIES         2U
 
 /* Warning beep pattern (MLT-5020 passive buzzer on PB15/TIM12_CH2). */
 #define TOF_BEEP_HZ                 3000U

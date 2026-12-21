@@ -55,8 +55,8 @@ def fixture(lib,case):
         for sign in (1,-1):
             s[12]=sign*.25
             s[8]=s[11]=sign*4.
-            assert run(120 if lib.revision in (27,28,29,30,31,32,33,34,35,36,37,38,39,40) else 15,1792,err)==v.HOLD
-            if lib.revision in (27,28,29,30,31,32,33,34,35,36,37,38,39,40):
+            assert run(120 if lib.revision in (27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42) else 15,1792,err)==v.HOLD
+            if lib.revision in (27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42):
                 # At speed the bias fades and the base LQR saturates at .60.
                 assert abs(out[2]-sign*.60)<.006
                 assert abs(out[5]-sign*.56)<.006
@@ -439,16 +439,16 @@ def loaded(lib,friction,pitch=1.,theta=0.,push=0.,silent=15):
     assert lib.run_tick(v.sample(d),out,192,0,silent)==v.TRIPPED and not any(out)
     assert lib.run_tick(v.sample(d),out,192,0,silent)==v.MONITOR and not any(out)
     assert lib.off_status()==63 and lib.elapsed_ms()==7000
-    for ms in range(38 if lib.revision in (27,28,29,30,31,32,33,34,35,36,37,38,39,40) else 0,7000,40):
+    for ms in range(38 if lib.revision in (27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42) else 0,7000,40):
         fields=lib.next_motion().strip().split(b",")
         assert int(fields[1])==ms
-        if lib.revision in (27,28,29,30,31,32,33,34,35,36,37,38,39,40):
+        if lib.revision in (27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42):
             assert len(fields)==26 and fields[0]==f"R{lib.revision}".encode()
             assert all(0<=int(n)<=20 for n in fields[22:24])
             assert all(0<=int(n)<=1400 for n in fields[20:22])
         else:
             assert len(fields)==20 and fields[0]==b"R12"
-    if lib.revision in (30,31,32,33,34,35,36,37,38,39,40):
+    if lib.revision in (30,31,32,33,34,35,36,37,38,39,40,41,42):
         check_trend(lib,3500)
     assert not lib.next_motion()
     ctrl=v.Control(p)
@@ -463,29 +463,34 @@ def loaded(lib,friction,pitch=1.,theta=0.,push=0.,silent=15):
 
 def check_trend(lib,ticks,trace=None):
     lines=[]
-    if lib.revision==40:
+    if lib.revision in (40,41,42):
         meta=lib.next_motion()
-        assert meta.startswith(b"Y40,")
+        assert meta.startswith(f"Y{lib.revision},".encode())
         info=list(map(int,meta.strip().split(b",")[1:]))
         assert len(info)==10 and info[3]==ticks*2 and not any(info[6:]),info
         if trace is not None:
             trace.append(meta)
+        if lib.revision in (41,42):
+            descriptor=lib.next_motion()
+            assert descriptor==f"D{lib.revision},{info[0]},0,0\r\n".encode(),descriptor
+            if trace is not None:
+                trace.append(descriptor)
     for block in range(max(0,ticks//100-600),ticks//100):
         line=lib.next_motion()
         fields=line.strip().split(b",")
         assert fields[0]==f"T{lib.revision}".encode()
-        assert len(fields)==(19 if lib.revision==40 else 16 if lib.revision in (31,32,33,34,35,36,37,38,39,40) else 10)
-        if lib.revision in (31,32,33,34,35,36,37,38,39,40):
-            assert abs(int(fields[13]))<=(80 if lib.revision in (32,33,34,35,36,37,38,39,40) else 70)
+        assert len(fields)==(19 if lib.revision in (40,41,42) else 16 if lib.revision in (31,32,33,34,35,36,37,38,39,40,41,42) else 10)
+        if lib.revision in (31,32,33,34,35,36,37,38,39,40,41,42):
+            assert abs(int(fields[13]))<=(80 if lib.revision in (32,33,34,35,36,37,38,39,40,41,42) else 70)
             assert 0<=int(fields[14])<=5 and 0<=int(fields[15])<=5
-        if lib.revision==40:
+        if lib.revision in (40,41,42):
             assert int(fields[16])-int(fields[17])==info[5]
             assert int(fields[18])==int(fields[11])-int(fields[10])
         assert int(fields[1])==block*200+198
         assert int(fields[3])<=int(fields[2])<=int(fields[4])
         lines.append(line)
     startup={}
-    if lib.revision in (39,40):
+    if lib.revision in (39,40,41,42):
         for k in range(0,min(ticks,2000),8):
             line=lib.next_motion()
             assert line.startswith(f"S{lib.revision},".encode())
@@ -497,17 +502,17 @@ def check_trend(lib,ticks,trace=None):
             startup[k]=start[:25]
             if trace is not None:
                 trace.append(line)
-    if lib.revision in (35,36,37,38,39,40):
+    if lib.revision in (35,36,37,38,39,40,41,42):
         for k in range(max(0,ticks-5000),ticks):
             line=lib.next_motion()
             assert line.startswith(f"Q{lib.revision},".encode())
             row=list(map(int,line.strip().split(b",")[1:]))
-            assert len(row)=={35:21,36:23,37:25,38:25,39:25,40:25}[lib.revision] and row[0]==2*k
+            assert len(row)=={35:21,36:23,37:25,38:25,39:25,40:25,41:25,42:25}[lib.revision] and row[0]==2*k
             if k in startup:
                 assert row==startup[k]
-            if lib.revision in (37,38,39,40):
+            if lib.revision in (37,38,39,40,41,42):
                 assert max(abs(row[23]),abs(row[24]))<=20
-            if lib.revision in (36,37,38,39,40):
+            if lib.revision in (36,37,38,39,40,41,42):
                 assert abs(row[22])<=abs(row[21])+1 and row[21]*row[22]>=0
             assert 0<=row[19]<=1000 and row[20]==min(1000,(k+1)*100)
             assert abs(row[9])<=90 and abs(row[14])<=80
@@ -528,7 +533,7 @@ def check_sync(lib):
     lib.probe_load.restype=v.F
     for weight in (0.,.5,1.):
         for speed in (0.,.0125,.025,.1,-.0125,-.1):
-            gain={31:.70,32:.57,33:.57,35:.57,36:.57,37:.57,38:.57,39:.57,40:.57,34:.35+.28*min(abs(speed)/.025,1.)}[lib.revision]
+            gain={31:.70,32:.57,33:.57,35:.57,36:.57,37:.57,38:.57,39:.57,40:.57,41:.57,42:.57,34:.35+.28*min(abs(speed)/.025,1.)}[lib.revision]
             for load in (-.12,-.08,0.,.08,.12):
                 expected=load*(.95*(1.-weight)+gain*weight)
                 actual=lib.probe_load(weight,speed,load)
@@ -550,7 +555,7 @@ def check_sync(lib):
     assert 0<probe(yaw=-1.,right=.555)<.00501
     assert abs(probe(blend=.5,yaw=1.)-.5*probe(yaw=1.))<1e-7
     assert probe(dv=.2)>0 and probe(da=.1)>0 and probe(wz=.1)<0
-    cap,share={31:(.07,.27), 32:(.08,.38), 33:(.08,.27), 34:(.08,.27), 35:(.08,.27), 36:(.08,.27), 37:(.08,.27), 38:(.08,.27), 39:(.08,.27), 40:(.08,.27)}[lib.revision]
+    cap,share={31:(.07,.27), 32:(.08,.38), 33:(.08,.27), 34:(.08,.27), 35:(.08,.27), 36:(.08,.27), 37:(.08,.27), 38:(.08,.27), 39:(.08,.27), 40:(.08,.27), 41:(.08,.27), 42:(.08,.27)}[lib.revision]
     assert abs(probe(yaw=-1.)-cap)<1e-7
     assert abs(probe(da=.1)-.1*share)<1e-7
     # Crossing the encoder wrap on opposite sides in consecutive blocks.
@@ -615,7 +620,7 @@ def check_pair(lib):
 
     for d in (-1.,1.):
         u=d*.0675
-        if lib.revision in (38,39,40):
+        if lib.revision in (38,39,40,41,42):
             for rate,cut in [(-.03,.020),(.006,.020),(0.018,.010),(0.03,0.),(.04,0.)]:
                 assert all(abs(n-d*cut)<1.e-6 for n in probe(u,u,rate=d*rate))
             io=(v.F*13)(u,u,0,0,1)
@@ -718,17 +723,19 @@ def check_idle_yaw(lib,trip):
         tick()
     assert abs(lib.idle_z()-.001)<1.e-6
     for _ in range(45):
-        assert lib.next_motion().startswith(b"R40,")
+        assert lib.next_motion().startswith(f"R{lib.revision},".encode())
     meta=lib.next_motion().strip().split(b",")
-    assert meta[0]==b"Y40"
+    assert meta[0]==f"Y{lib.revision}".encode()
     info=list(map(int,meta[1:]))
     assert info[1]==1 and 0<info[2]<info[0] and info[3]==1800
     assert abs(info[4]-3475)<=1 and abs(info[5]+450)<=1,info
     assert info[6:]==([5,1800,0,0] if trip else [0,0,5,1912]), info
+    if lib.revision in (41,42):
+        assert lib.next_motion().startswith(f"D{lib.revision},".encode())
     for _ in range(9):
         fields=lib.next_motion().strip().split(b",")
-        assert fields[0]==b"T40" and abs(int(fields[17])-4000)<=52
-    print("PASS R40 motion rejection, freeze and", "HOLD" if trip else "post-stop", "IMU timestamp")
+        assert fields[0]==f"T{lib.revision}".encode() and abs(int(fields[17])-4000)<=52
+    print(f"PASS R{lib.revision} motion rejection, freeze and", "HOLD" if trip else "post-stop", "IMU timestamp")
 
 
 def check_long_run(lib):
@@ -791,7 +798,7 @@ def check_windows(lib):
     assert lib.run_tick(s,out,192,0,45)==v.MONITOR
     lines=[lib.next_motion() for _ in range(250)]
     trace=[]
-    trend=check_trend(lib,252*20,trace) if lib.revision in (30,31,32,33,34,35,36,37,38,39,40) else []
+    trend=check_trend(lib,252*20,trace) if lib.revision in (30,31,32,33,34,35,36,37,38,39,40,41,42) else []
     assert not lib.next_motion()
     assert max(x[3] for x in expected)>0
     for line,row in zip(lines,expected[-250:]):
@@ -803,11 +810,11 @@ def check_windows(lib):
         base=Path(tmp)/"capture"
         old=[b"R10"+b",0"*14,b"R11,38"+b",0"*18,b"R12,78"+b",0"*18]
         assert fixed_capture.capture(old+[b"R27,0,1",b"R27,bad"]+lines+trend+trace,base)==253
-        if lib.revision in (35,36,37,38,39,40):
+        if lib.revision in (35,36,37,38,39,40,41,42):
             with base.with_suffix(".torque.csv").open() as stream:
                 fast=list(csv.DictReader(stream))
             assert len(fast)==5000
-            if lib.revision in (39,40):
+            if lib.revision in (39,40,41,42):
                 with base.with_suffix(".start.csv").open() as stream:
                     starts=list(csv.DictReader(stream))
                 assert [int(q["ms"]) for q in starts]==list(range(0,4000,16))
@@ -816,7 +823,7 @@ def check_windows(lib):
                 rec=dict(zip(fixed_capture.COLUMNS,line.strip().split(b",")[1:]))
                 for key in rec.keys() & q.keys():
                     assert int(q[key])==int(rec[key]), key
-        if lib.revision==40:
+        if lib.revision in (40,41,42):
             with base.with_suffix(".yaw.csv").open() as stream:
                 yaw=list(csv.DictReader(stream))
             assert len(yaw)==1 and int(yaw[0]["stop_ms"])==10080
@@ -824,7 +831,7 @@ def check_windows(lib):
             with base.with_suffix(".trend.csv").open() as stream:
                 slow=list(csv.DictReader(stream))
             assert len(slow)==50 and int(slow[-1]["ms"])==9998
-            if lib.revision in (31,32,33,34,35,36,37,38,39,40):
+            if lib.revision in (31,32,33,34,35,36,37,38,39,40,41,42):
                 assert all(int(r["left_only"])+int(r["right_only"])<=5 for r in slow)
                 assert any(int(r["sync_mNm"]) for r in slow)
         with base.with_suffix(".csv").open() as stream:
@@ -835,10 +842,94 @@ def check_windows(lib):
     print(f"PASS 252 windows, 250 retained, legacy and R{lib.revision} CSV")
 
 
+def check_event(lib):
+    """Real HOLD/stop/export path, inject only the position estimate."""
+    import csv
+    import fixed_capture
+    _,d=v.start()
+    s,out=v.sample(d),v.Vec()
+    s[2],s[5]=.14,.18
+    lib.next_motion.restype=ct.c_char_p
+    lib.set_estimated_path.argtypes=[ct.c_float]
+    for at,sign,extra in [(7500,1,10800),(10123,-1,1500),(8764,1,53),(7689,-1,0)]:
+        for i in range(451):
+            state=lib.run_tick(s,out,192 if i<450 else 1792,0,45)
+        assert state==v.ENABLING
+        for k in range(at+extra+1):
+            x=.04 if k<7500 else sign*.01499
+            if k==at: x=sign*.015
+            if k>at: x=-sign*.03
+            lib.set_estimated_path(x)
+            assert lib.run_tick(s,out,1792,0,45)==v.HOLD
+        assert not lib.next_motion()
+        assert lib.run_tick(s,out,192,0,45)==v.TRIPPED
+        assert lib.run_tick(s,out,192,0,45)==v.MONITOR
+        lines=list(iter(lib.next_motion,b""))
+        desc,=[l for l in lines if l.startswith(f"D{lib.revision},".encode())]
+        ev=[l for l in lines if l.startswith(f"E{lib.revision},".encode())]
+        samples=1501+min(1000,extra)
+        assert list(map(int,desc.split(b",")[2:]))==[at*2,samples],desc
+        assert len(ev)==samples
+        tail={int(l.split(b",")[1]):l.strip().split(b",")[1:] for l in lines if l.startswith(f"Q{lib.revision},".encode())}
+        assert len(tail)==5000
+        for i,line in enumerate(ev):
+            r=line.strip().split(b",")[1:]
+            ms=2*(at-1500+i)
+            assert len(r)==25 and int(r[0])==ms
+            assert int(r[-2])>32768>int(r[-1])
+            if ms in tail:
+                assert r[:-2]==tail[ms][:-2]
+        with tempfile.TemporaryDirectory() as tmp:
+            base=Path(tmp)/"capture"
+            fixed_capture.capture([desc]+ev,base)
+            with base.with_suffix(".trigger.csv").open() as fd:
+                assert int(next(csv.DictReader(fd))["trigger_ms"])==at*2
+            with base.with_suffix(".event.csv").open() as fd:
+                rows=list(csv.DictReader(fd))
+                assert len(rows)==samples and int(rows[1500]["ms"])==at*2
+                assert int(rows[-1]["right_rotor_raw"])==int(r[-1])
+    print(f"PASS R{lib.revision} threshold, both directions, wrap, first hit frozen, restart, partial stop, E/Q and CSV")
+
+
+def check_launch(lib):
+    def probe(settle=1.,weight=1.,yaw=0.,ql=.12,qr=.12,vl=0.,vr=.65,
+              al=.40,ar=.0,l=.35,r=.20,pause=100,remaining=0):
+        z=(v.F*21)(settle,weight,yaw,ql,qr,vl,vr,al,ar,l,r,pause,remaining)
+        lib.probe_launch(z)
+        old,new,left,right,still,ticks,request,transfer=z[13:]
+        assert abs(left+right-l-r)<2e-7 and abs(l-new-left)<1e-7
+        assert abs(left)<=.700001 and abs(right)<=.560001
+        assert old*new>=0 and abs(new)<=abs(old)+1e-7
+        assert abs(new-old)<=.020001*weight and abs(new)>=.5*abs(old)-1e-7
+        assert abs(request)<=.050001 and abs(transfer)<=abs(request)*weight+1e-7
+        return new-old,still,ticks
+
+    for d in (-1.,1.):
+        for flip in (False,True):
+            x=(d*.12,d*.12,0.,d*.65,d*.4,0.,d*.35,d*.2)
+            if flip:
+                x=tuple(x[i^1] for i in range(8))
+            assert abs(probe(1.,1.,0.,*x)[0]-(.02 if flip else -.02)*d)<1e-7
+    assert probe(pause=99)[0]==probe(vl=.65)[0]==probe(vr=0.)[0]==0.
+    assert probe(yaw=-.025)[0]==probe(qr=-.12)[0]==probe(r=-.12)[0]==0.
+    assert probe(al=0.)[0]==probe(weight=0.)[0]==probe(l=.7)[0]==0.
+    assert probe(settle=.99)[0]==probe(vr=-.65)[0]==0.
+    assert abs(probe(weight=.5)[0]+.010)<1.e-7
+    assert abs(probe(al=.22)[0]+.00495)<1.e-6
+    pause=remaining=0
+    for _ in range(100):
+        _,pause,remaining=probe(vr=.059,pause=pause,remaining=remaining)
+    for n in range(61):
+        change,pause,remaining=probe(pause=pause,remaining=remaining)
+        assert remaining==60-n and abs(change+.02*min(1.,remaining/20.))<1.e-7
+    assert probe(vl=.33,pause=0,remaining=45)[2]==0.
+    print("PASS R42 launch pause, forward/reverse, symmetry, yaw, caps, sum and expiry")
+
+
 def main():
     import argparse
     parser=argparse.ArgumentParser()
-    parser.add_argument("--revision",type=int,choices=[27,28,29,30,31,32,33,34,35,36,37,38,39,40],help="default is historical R12")
+    parser.add_argument("--revision",type=int,choices=[27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42],help="default is historical R12")
     revision=parser.parse_args().revision
     cases=["gr-missing","gr-zero","gr-unknown","gr-mixed","gr-matched","gr-stock","left-still","right-still",1,2,3,4,5,6,7,10,12,16,17,18,19,20,25,26,27,28,29,30,31,32,38,
            "folded","hanging","tilt","upright","time","ch6",
@@ -855,20 +946,24 @@ def main():
                     [(0.,)*4, (.15,)*4, (.18,.10,.18,.10)])
         # Both drivers retain their original GR, both gearboxes are 268/17.
         jobs.extend((loaded,((.15,)*4,angle,0.,0.,45)) for angle in (-3.,3.))
-        if revision in (27,28,29,30,31,32,33,34,35,36,37,38,39,40):
+        if revision in (27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42):
             jobs.append((check_windows,()))
-        if revision in (30,31,32,33,34,35,36,37,38,39,40):
+        if revision in (30,31,32,33,34,35,36,37,38,39,40,41,42):
             jobs.append((check_long_run,()))
-        if revision in (31,32,33,34,35,36,37,38,39,40):
+        if revision in (31,32,33,34,35,36,37,38,39,40,41,42):
             jobs.append((check_sync,()))
-        if revision in (36,37,38,39,40):
+        if revision in (36,37,38,39,40,41,42):
             jobs.append((check_breakaway,()))
-        if revision in (37,38,39,40):
+        if revision in (37,38,39,40,41,42):
             jobs.append((check_pair,()))
-        if revision in (39,40):
+        if revision in (39,40,41,42):
             jobs.append((check_start_speed,()))
-        if revision==40:
+        if revision in (40,41,42):
             jobs.extend((check_idle_yaw,(trip,)) for trip in (False,True))
+        if revision in (41,42):
+            jobs.append((check_event,()))
+        if revision==42:
+            jobs.append((check_launch,()))
         for i,(test,args) in enumerate(jobs):
             path=Path(folder)/f"f{i}.dll"
             shutil.copy(Path(folder)/"test.dll",path)
