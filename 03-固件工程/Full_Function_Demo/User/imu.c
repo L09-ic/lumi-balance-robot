@@ -298,14 +298,18 @@ static void stationary_update(const float a[3],const float w[3],float g2)
 int imu_sample(Attitude *v)
 {
     float a[3],w[3],g2;
+    ImuFault fault;
     if (!raw(a,w)) return 0;
     g2=norm2(a);
-    if (g2<0.16f || g2>6.25f) return fail(IMU_GRAVITY);
-    if (a[2]<0.2f) return fail(IMU_AXIS);
+    fault=attitude_accel_check(g2,a[2],pitch,roll);
+    if (fault!=IMU_OK) return fail(fault);
 #ifdef FIXED_R12
     stationary_update(a,w,g2);
 #endif
     v->wx=w[0]-bias[0]; v->wy=w[1]-bias[1]; v->wz=w[2]-bias[2];
+#ifdef FIXED_R40
+    v->wz-=imu_diag.z_delta;
+#endif
     v->pitch=pitch; v->roll=roll;
     attitude_update(v,a,g2);
     pitch=v->pitch; roll=v->roll;

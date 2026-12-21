@@ -3,6 +3,27 @@
 #include "stand.h"
 #include <math.h>
 
+/* A short unload or landing during travel invalidates gravity, not
+   a fresh gyro. Only bridge transient specific-force faults during motion.
+   The caller still rejects stale data, bad axes/configuration and SPI faults. */
+static inline ImuFault attitude_accel_check(float g2,float az,float pitch,float roll)
+{
+    ImuFault fault=(g2<0.16f || g2>6.25f) ? IMU_GRAVITY :
+                   (az<0.2f ? IMU_AXIS : IMU_OK);
+#ifdef FULL_DEMO
+    if (fault==IMU_OK || !imu_diag.moving) imu_diag.gyro_only=0;
+    else if (imu_diag.balancing && imu_diag.gyro_only<55U &&
+             fabsf(pitch)<0.35f && fabsf(roll)<0.30f) {
+        ++imu_diag.gyro_only;
+        ++imu_diag.shock_ticks;
+        return IMU_OK;
+    }
+#else
+    (void)pitch; (void)roll;
+#endif
+    return fault;
+}
+
 /* Body rates are already bias corrected. Keep tilt from the previous tick. */
 static inline void attitude_update(Attitude *v,const float a[3],float g2)
 {
@@ -27,6 +48,30 @@ static inline void attitude_update(Attitude *v,const float a[3],float g2)
     sr=sinf(roll); cr=cosf(roll);
     roll+=DT*(v->wx+tanf(pitch)*(sr*v->wy+cr*v->wz));
     pitch+=DT*(cr*v->wy-sr*v->wz);
+#ifdef FULL_DEMO
+    /* Gravity innovation must not integrate a sustained turn as roll, or
+       braking as pitch. Project the estimated horizontal acceleration into
+       body coordinates. Keep the raw IMU diagnostics and fault checks intact. */
+    float gravity[3];
+    if (imu_diag.gyro_only) {
+        v->pitch=pitch;
+        v->roll=roll;
+        return;
+    }
+    if (imu_diag.moving && fabsf(pitch)<0.45f && fabsf(roll)<0.35f) {
+        float ax=fmaxf(-2.4f,fminf(2.4f,imu_diag.forward_acc))/9.81f;
+        float ay=fmaxf(-3.5f,fminf(3.5f,imu_diag.speed*v->wz))/9.81f;
+        float z=ax*sinf(pitch);
+        gravity[0]=a[0]-ax*cosf(pitch);
+        gravity[1]=a[1]-z*sr-ay*cr;
+        gravity[2]=a[2]-z*cr+ay*sr;
+        a=gravity;
+        g2=a[0]*a[0]+a[1]*a[1]+a[2]*a[2];
+#ifdef FIXED_R11
+        bias_gain=0.f;
+#endif
+    }
+#endif
     /* Slow gravity correction near 1 g. Gyro supplies fast feedback. */
     if (fabsf(g2-1)<0.12f) {
         float error=atan2f(-a[0],sqrtf(a[1]*a[1]+a[2]*a[2]))-pitch;

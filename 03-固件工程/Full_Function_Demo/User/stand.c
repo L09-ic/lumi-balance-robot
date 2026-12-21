@@ -59,6 +59,27 @@ extern int watchdog_reset;
 #define RETRY_HOLD_MS 0U
 #endif
 
+#ifdef FIXED_R40
+#include "fixed_yaw.h"
+static YawIdle yaw_idle;
+static float yaw_boot;
+static void yaw_update(unsigned now, int low)
+{
+    float biases[3];
+    imu_bias(biases);
+    yaw_boot=biases[2];
+    if (!hot && low && (state==MONITOR || state==READY)) {
+        unsigned wheels=(driver[LW].seen && now-driver[LW].tick<100U ? 1U:0U)
+                       |(driver[RW].seen && now-driver[RW].tick<100U ? 2U:0U);
+        yaw_idle_sample(&yaw_idle,now,imu_diag.acc,imu_diag.gyro,yaw_boot,
+                        wheels,driver[LW].p,driver[RW].p);
+    } else yaw_idle.n=0;
+    /* Applied in imu_sample starting with the next tick, before attitude
+       estimation. The last accepted window always ends while CH6 is low. */
+    if (!hot && low && yaw_idle.valid) imu_diag.z_delta=yaw_idle.applied-yaw_boot;
+}
+#endif
+
 static float peak(float old,float value)
 {
     value=fabsf(value);
@@ -341,7 +362,7 @@ static void new_run(void)
     imu_diag.fault=IMU_OK; /* discard a fault from an earlier run */
     peak_angle[0]=peak_angle[1]=peak_path=peak_hip=peak_wheel=peak_error=0;
     tolerant=0; tolerant_why="-";
-    bal.motion_used=0; /* new HOLD: start in R30 standstill mode until a stick moves */
+    bal.motion_used=0; /* new HOLD: start in R41 standstill mode until a stick moves */
     motion_init(&motion);
 }
 
@@ -605,12 +626,19 @@ static void aux_telemetry(uint32_t now)
 
     snprintf(buf,sizeof(buf),
         "[MOT] cmd v=%d mm/s w=%d mrad/s leg=%d mm | tgt v=%d w=%d leg=%d | "
-        "iref=%d mm yawref=%d mrad\r\n",
+        "iref=%d mm yawref=%d mrad drive=%d risk=%d%% zCorr=%d urad/s\r\n",
         (int)(motion.cmd.speed*1000.f),(int)(motion.cmd.turn*1000.f),
         (int)(motion.cmd.leg*1000.f),
         (int)(motion.target_speed*1000.f),(int)(motion.target_turn*1000.f),
         (int)(motion.target_leg*1000.f),
-        (int)(bal.iref*1000.f),(int)(bal.yawref*1000.f));
+        (int)(bal.iref*1000.f),(int)(bal.yawref*1000.f),bal.motion_used,
+        (int)(motion.risk*100.f),
+#ifdef FIXED_R40
+        (int)(imu_diag.z_delta*1.e6f)
+#else
+        0
+#endif
+        );
     log_write(buf);
 
 #ifndef FIXED_HOST
@@ -642,8 +670,7 @@ static void step(uint32_t now)
     static uint32_t previous;
     int motors,low,on,link;
     arm_switch=read_switch();
-    motion_update(&motion, rc_ok?&rc_frame:NULL, rc_ok,
-                  (state==HOLD && arm_switch==RC_HIGH), DT);
+    if (state!=HOLD || arm_switch!=RC_HIGH) motion_init(&motion);
     if (state==TRIPPED) {
         service_stop(now);
         if (state!=TRIPPED) return;
@@ -702,11 +729,21 @@ static void step(uint32_t now)
         }
 #ifdef FIXED_R10
     imu_diag.balancing=(state==HOLD);
+    /* Previous solved wheel speed, filtered over 80 ms for dV/dt.
+       Keep tracking the filter at rest so launch has no derivative kick. */
+    imu_diag.moving=imu_diag.balancing && bal.motion_used;
+    imu_diag.speed=imu_diag.balancing ? bal.speed : 0.f;
+    imu_diag.forward_acc=(imu_diag.speed-imu_diag.speed_lp)/0.080f;
+    imu_diag.speed_lp+=DT*imu_diag.forward_acc;
+    if (!imu_diag.balancing) imu_diag.speed_lp=0.f;
 #endif
     if (!imu_sample(&sample.imu)) {
         if (hold_relaxed()) { hold_tolerate("IMU"); return; }
         stop("IMU",now); return;
     }
+#ifdef FIXED_R40
+    yaw_update(now,low);
+#endif
     /* A tolerated HOLD IMU fault has recovered: drop the stale fault flag so
        telemetry reports the live state again (strict mode still stops). */
     if (hold_relaxed() && imu_diag.fault != IMU_OK) imu_diag.fault=IMU_OK;
@@ -796,12 +833,20 @@ static void step(uint32_t now)
         }
     }
 #endif
-    if (!balance_step(&bal,&sample,torque,0,&motion.cmd)) {
-        if (hold_relaxed()) { hold_tolerate("LEGS"); return; }
-        stop_at_limit("LIMIT",now); return;
+    {
+        MotionState next=motion;
+        if (cycles) motion_update(&next,&rc_frame,rc_ok,1,DT);
+        if (!balance_step(&bal,&sample,torque,0,&next.cmd)) {
+            if (hold_relaxed()) { hold_tolerate("LEGS"); return; }
+            stop_at_limit("LIMIT",now); return;
+        }
+        motion=next;
     }
 #ifdef FIXED_R27
     fixed_assist(&bal,&sample,torque);
+#ifdef FIXED_R31
+    fixed_sync(&bal,&sample,torque);
+#endif
 #else
 #if defined(FIXED_R13) || defined(FIXED_R14) || defined(FIXED_R15) || defined(FIXED_R16) || defined(FIXED_R17)
     {
@@ -891,6 +936,7 @@ static void step(uint32_t now)
         }
 #ifdef FIXED_R10
         fixed_sent(&bal,torque,ramp,clipped);
+        motion_observe(&motion,&bal,&sample,torque);
         record_motion(ramp);
 #endif
         if (cycles<10) cycles++;
@@ -944,7 +990,7 @@ void stand_boot(void)
     lights_show(LED_WAIT,RC_LOST,HAL_GetTick());
     printf("FULL: hold still ~0.2 s for %u-sample IMU cal. CH%d LOW=ready, HIGH=run, LOW=stop.\r\n",
            (unsigned)CAL_FAST_SAMPLES,ARM_CHANNEL);
-    printf("FULL MOTION: CH2 speed +-3.0 m/s, CH4 turn 1.00->0.45 rad/s, CH3 incremental leg 150 default (105..160; moving 120..160), CH9 VRA LED.\r\n");
+    printf("FULL MOTION: CH2 speed +-3.0 m/s, CH4 turn 1.05->0.66 rad/s, CH3 incremental leg 150 default (105..200; moving 120..185), CH9 VRA LED.\r\n");
 #ifdef FIXED_HOST
     (void)count;
 #endif

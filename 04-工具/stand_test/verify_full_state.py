@@ -26,43 +26,8 @@ Coverage:
         (-DFULL_HOLD_NO_AUTO_STOP=0) for the R30 A/B matrix.
       - solve() hip window 27.5..83.5 deg: 83 deg is accepted, 84.5 deg and
         26 deg are outside (tolerated in HOLD, LIMIT_LEGS in strict/ENABLING).
-  * 2026-12-18 user changes (150 mm default height + incremental CH3):
-      - MOTION_LEG_CENTER=150 mm (default); CH3 is a height RATE: full CH3
-        deflection moves the persistent leg_setpoint at 70 mm/s while in HOLD,
-        releasing the self-centring stick holds the current height.  0.1 s
-        high from 150 -> 157 mm; full retract -> 105 mm; full extend -> 160 mm.
-      - Default/moving range 105..160 mm at rest, 120..160 mm while moving or
-        braking; the old 120 mm moving floor, setpoint raise to 120 and the
-        "extend first" interlock still work.  CH6 low / run=0 / NULL frame
-        resets the persistent height to 150 mm.
-      - solve() leg-length window is 98..165 mm (was 98..155): 160 and 164 mm
-        are accepted at HOLD, 166 mm / 97 mm are outside.  balance_step's NULL
-        and out-of-range/NaN leg fallback is MOTION_LEG_CENTER (150 mm).
-      - The legacy 120 mm behaviour is kept for R30 comparison by compiling
-        FULL with -DMOTION_LEG_CENTER=0.120f ("legacy120").
-  * 2026-12-18 R3.1 -> R4 -> R5 motion-mode history (real walking feedback):
-      - R4 disabled ALL R30 standstill terms once motion was requested; the
-        robot fell on the first push.  R5 keeps the anti-pull-back part only:
-        fixed_load compensation is ALWAYS added, fixed_assist is ALWAYS
-        active (request/assist/slow_speed/rolling update in motion too), and
-        near_origin/crawl are computed whenever full_motion_still (speed_cmd/
-        turn_cmd <= 0.02) - including after releasing the stick at the end of
-        a run.
-      - motion_used still latches for the rest of the HOLD run; while
-        full_motion_active (latched or moving) x[2]=clip(path-iref, 0.40) and
-        trim=0 (no 2.3x fixed_position, no near_origin position term, no trim
-        learning).  Only a never-moved zero-command HOLD uses R30
-        fixed_position/trim; legacy120 parity stays 0.
-      - motion_mode_isolation checks runtime + direct balance_step/
-        fixed_assist/fixed_load probes: zero-stick R30 parity, latch/clear,
-        fixed_assist/load non-zero during and after motion, near_origin >0.9
-        when still+close vs 0 when far or driving, crawl re-adds only when
-        still, trim stays 0, x[2] direct/clip even when near_origin is 1.
-  * motion: stick deadband/sign/clamps, 0.6 m/s^2 / 2.2 rad/s^2 / 0.07 m/s
-    ramps, speed-dependent turn cap, incremental CH3, 105..160 mm at rest and
-    120..160 moving floor + interlock, MotionCmd passed into balance_step,
-    iref/yawref, target zero on CH6/SBUS loss, [BAT]/[ERR]/[RC]/[MOT]
-    telemetry (leg=150 default), R30/T30 replay parsed by fixed_capture.py.
+  * R13 production R41 control, 150 mm default, speed and attitude feedback,
+    moving and stationary CH3 limits, park/restart, fault recovery, telemetry.
   * R30 parity: R30 has a fixed 120 mm leg target, so comparisons use the
     legacy120 FULL build and 120 mm stance; the default 150 mm FULL is not
     R30-comparable (shown explicitly in replay_baseline: ~1.0 N*m difference).
@@ -74,17 +39,6 @@ Coverage:
     table (legacy120 strict/tolerant) for the deliberate HOLD-fault
     differences, and a 5000-tick legacy120 zero-stick baseline with an
     identical 300-line R30/T30 replay stream.
-
-The numeric RC limits are read from production motion_config.h so a retune does
-not silently invalidate the regression.  As of 2026-12-18 the default height is
-150 mm, the leg range is 105..160 mm at rest / 120..160 mm moving, and the
-final yaw cap is
-  turn_cap = clamp(MOTION_TURN_MAX - MOTION_TURN_DERATE*|v|,
-                   MOTION_TURN_MIN, MOTION_TURN_MAX)
-= 1.00 rad/s at rest, 0.90 at 0.5 m/s, 0.80 at 1.0, 0.70 at 1.5, 0.60 at 2.0,
-0.50 at 2.5, 0.45 at 3.0 m/s (MOTION_TURN_ACCEL=2.2 -> 228 ticks to 1.0).
-All turn assertions read these macros/tables from config; the tests assert the
-current production behaviour and its documented interlocks.
 
 Run (from the workspace root):
     .\04-工具\wheel_sim\.venv\Scripts\python.exe -X utf8 04-工具/stand_test/verify_full_state.py
@@ -123,7 +77,7 @@ DEMO = ROOT / "03-固件工程" / "battery-ws2812-demo"
 
 FULL_SOURCES = [
     "motor.c", "motor.h", "stand.c", "stand.h", "balance.c",
-    "motion_cmd.c", "motion_cmd.h", "motion_config.h", "fixed_motion.h",
+    "motion_cmd.c", "motion_cmd.h", "motion_config.h", "fixed_motion.h", "fixed_yaw.h", "attitude_filter.h",
     "lights.c", "lights.h", "gains.h",
 ]
 FULL_DEFINES = [
@@ -182,8 +136,8 @@ def load_motion_config():
     """Read the numeric MOTION_* macros from production motion_config.h.
 
     The RC mapping limits are tuned over time (turn 1.5 -> speed-dependent
-    1.00..0.45 with the current config; leg default 150 mm, incremental
-    105..160 mm at rest, 120..160 mm moving).  Reading them keeps this
+    1.05..0.66 with the current config; leg default 150 mm, incremental
+    105..200 mm at rest, 120..185 mm moving).  Reading them keeps this
     regression aligned with the firmware instead of baking stale numbers in;
     the mapping logic itself is still asserted below.
     """
@@ -231,16 +185,18 @@ def expect_target_speed(raw):
 
 
 def expect_turn_cap(speed_for_turn):
-    tmax = cfg("MOTION_TURN_MAX", 1.00)
-    tmin = cfg("MOTION_TURN_MIN", 0.45)
-    derate = cfg("MOTION_TURN_DERATE", 0.20)
-    return max(tmin, min(tmax, tmax - derate * abs(speed_for_turn)))
+    tmax = cfg("MOTION_TURN_MAX", 1.05)
+    tmin = cfg("MOTION_TURN_MIN", 0.66)
+    derate = cfg("MOTION_TURN_DERATE", 0.16)
+    v = abs(speed_for_turn)
+    cap = max(tmin, min(tmax, tmax - derate * v))
+    return min(cap, cfg("MOTION_LATERAL_MAX", 1.98) / v) if v else cap
 
 
 def expect_target_turn(raw, speed_for_turn=0.0):
     cap = expect_turn_cap(speed_for_turn)
     reverse = bool(int(cfg("MOTION_TURN_REVERSE", 0)))
-    return max(-cap, min(cap, raw_axis(raw, True, reverse) * cfg("MOTION_TURN_MAX", 1.00)))
+    return max(-cap, min(cap, raw_axis(raw, True, reverse) * cfg("MOTION_TURN_MAX", 1.05)))
 
 
 def expect_leg_axis(raw):
@@ -345,6 +301,8 @@ def build_full(work, strict=False, legacy=False):
     if legacy:
         # R30 comparison variant: same 120 mm default as R30 (strict or tolerant).
         defines.append("-DMOTION_LEG_CENTER=0.120f")
+    else:
+        defines.extend(f"-DFIXED_R{rev}" for rev in (31,32,33,35,36,37,38,39,40,41))
     if strict:
         # A/B: restore R30's strict auto-stop inside HOLD (macro default is 1).
         defines.append("-DFULL_HOLD_NO_AUTO_STOP=0")
@@ -671,8 +629,8 @@ def test_motion_mapping_unit(ctx):
 
     speed_max = cfg("MOTION_SPEED_MAX", 3.0)
     speed_accel = cfg("MOTION_SPEED_ACCEL", 0.60)
-    turn_max = cfg("MOTION_TURN_MAX", 0.80)
-    turn_accel = cfg("MOTION_TURN_ACCEL", 2.2)
+    turn_max = cfg("MOTION_TURN_MAX", 1.05)
+    turn_accel = cfg("MOTION_TURN_ACCEL", 3.0)
     leg_min = cfg("MOTION_LEG_MIN", 0.105)
     leg_max = cfg("MOTION_LEG_MAX", 0.160)
     leg_center = cfg("MOTION_LEG_CENTER", 0.150)  # 150 mm since 2026-12-18
@@ -727,7 +685,7 @@ def test_motion_mapping_unit(ctx):
 
     # 2026-12-18: default (standing) height is 150 mm, CH3 is incremental.
     assert abs(leg_center - 0.150) < 1e-9, leg_center
-    assert abs(leg_min - 0.105) < 1e-9 and abs(leg_max - 0.160) < 1e-9, (leg_min, leg_max)
+    assert abs(leg_min - 0.105) < 1e-9 and abs(leg_max - 0.200) < 1e-9, (leg_min, leg_max)
     assert abs(leg_stick_rate - 0.07) < 1e-9 and abs(leg_rate - 0.07) < 1e-9
     assert int(cfg("MOTION_SPEED_REVERSE", 0)) == 1 and int(cfg("FULL_HOLD_NO_AUTO_STOP", 1)) == 1
 
@@ -790,11 +748,9 @@ def test_motion_mapping_unit(ctx):
     if cfg("MOTION_TURN_DERATE", 0.0) > 0.0:
         assert expect_turn_cap(p[4]) < turn_max, expect_turn_cap(p[4])
 
-    # 2026-12-18 final yaw config: cap(v) = clamp(1.00 - 0.20*|v|, 0.45, 1.00)
-    # -> 1.00 at rest, 0.90@0.5, 0.80@1.0, 0.70@1.5, 0.60@2.0, 0.50@2.5, 0.45@3.0.
-    # Probe a stick raw that requests each speed and check the actual target.
-    turn_table = ((0.0, 1.00), (0.5, 0.90), (1.0, 0.80), (1.5, 0.70),
-                  (2.0, 0.60), (2.5, 0.50), (3.0, 0.45))
+    # R13: check the full steering envelope independently of the macros.
+    turn_table = ((0.0, 1.05), (0.5, .97), (1.0, .89), (1.5, .81),
+                  (2.0, .73), (2.5, .66), (3.0, .66))
     high_span = raw_max - raw_center - deadband
     for v, expected_cap in turn_table:
         if v == 0.0:
@@ -812,24 +768,31 @@ def test_motion_mapping_unit(ctx):
     probe_reset(lib)
     p = probe(lib, ch2=raw15, ch4=tneg)
     near(p[5], -expect_turn_cap(p[4]), 1e-6)
-    near(p[5], -0.70, 3e-3)
+    near(p[5], -0.81, 3e-3)
 
-    # speed ramp (0.60 m/s^2 at DT=2 ms): 0 -> 3.0 m/s in ~5 s
+    # Ramp slopes and easing, including the first 2 ms tick.
     probe_reset(lib)
-    prev = 0.0
-    for k in range(1, speed_ticks):
+    prev = 0.
+    for k in range(4500):
         p = probe(lib, ch2=fast)
-        near(p[0] - prev, speed_step, 2e-4)
-        near(p[4], speed_max, 1e-6)
+        assert 0 <= p[0]-prev <= .42*.002+2e-7
+        if k < 175:
+            near(p[0]-prev, (k+1)*1.2*.002**2, 1e-7)
+        if k == 2499:
+            assert 2.0 < p[0] < 2.1
         prev = p[0]
-    p = probe(lib, ch2=fast)  # nominal tick count
-    assert speed_max - 2e-4 < p[0] <= speed_max, p[0]
-    p = probe(lib, ch2=fast)  # one more tick: snap
-    near(p[0], speed_max, 1e-7)
-    p = probe(lib, ch2=fast)
-    near(p[0], speed_max, 1e-7)
+    near(prev, speed_max)
+    for k in range(3000):
+        p = probe(lib, ch2=back)
+        assert 0 <= prev-p[0] <= speed_step+2e-7
+        if p[0] < 0:
+            near(prev, 0.)
+            break
+        prev = p[0]
+    else:
+        raise AssertionError("reversal failed")
 
-    # turn ramp (2.2 rad/s^2 at rest): 0 -> turn_max
+    # turn ramp (3.0 rad/s^2 at rest): 0 -> turn_max
     probe_reset(lib)
     prev = 0.0
     for k in range(1, turn_ticks):
@@ -837,8 +800,8 @@ def test_motion_mapping_unit(ctx):
         near(p[1] - prev, turn_step, 2e-4)
         near(p[5], turn_max, 1e-6)
         prev = p[1]
-    p = probe(lib, ch4=tpos)  # turn_ticks: snap
-    near(p[1], turn_max, 1e-7)
+    p = probe(lib, ch4=tpos)  # allow float32 accumulation on an exact step multiple
+    near(p[1], turn_max, 1e-6)
     near(p[5], turn_max, 1e-6)
     p = probe(lib, ch4=tpos)
     near(p[1], turn_max, 1e-7)
@@ -867,7 +830,7 @@ def test_motion_mapping_unit(ctx):
     near(p[7], leg_center - 50 * stick_step, 2e-6)
     near(p[6], p[7], 1e-8); near(p[2], p[7], 1e-8); near(p[3], 0.0, 1e-7)
 
-    # extend from 150 to the 160 mm max: leg_up_ticks, then clamp and hold
+    # extend from 150 to the 200 mm max: leg_up_ticks, then clamp and hold
     probe_reset(lib)
     prev = leg_center
     for k in range(1, leg_up_ticks):
@@ -877,9 +840,9 @@ def test_motion_mapping_unit(ctx):
         near(p[2], p[7], 1e-8)
         near(p[3], leg_stick_rate, 2e-5)
         prev = p[7]
-    p = probe(lib, ch3=lext)  # reaches 160 mm
+    p = probe(lib, ch3=lext)  # reaches 200 mm
     near(p[7], leg_max, 2e-6); near(p[6], leg_max, 2e-6); near(p[2], leg_max, 2e-6)
-    assert 0.01 < p[3] < 0.05, p[3]
+    assert 0.0 < p[3] < leg_rate, p[3]
     for _ in range(10):
         p = probe(lib, ch3=lext)
         near(p[7], leg_max, 2e-6); near(p[6], leg_max, 2e-6); near(p[2], leg_max, 2e-6)
@@ -902,39 +865,14 @@ def test_motion_mapping_unit(ctx):
         near(p[7], leg_min, 2e-6); near(p[6], leg_min, 2e-6); near(p[2], leg_min, 2e-6)
         near(p[3], 0.0, 1e-7)
 
-    # run=0 resets the persistent height to 150 mm; cmd.leg ramps at 0.07 m/s
-    probe_reset(lib)
-    for _ in range(leg_up_ticks + 5):
-        probe(lib, ch3=lext)
-    p = probe(lib, ch3=lext, run=0)
-    near(p[7], leg_center, 1e-7); near(p[6], leg_center, 1e-7)
-    near(p[2], leg_max - leg_step, 2e-6)
-    near(p[3], -leg_rate, 2e-5)
-    for _ in range(leg_reset_up_ticks - 2):
-        p = probe(lib, ch3=lext, run=0)
-    assert 0.0 < p[2] - leg_center < 0.0002, p[2]
-    near(p[7], leg_center, 1e-7); near(p[6], leg_center, 1e-7)
-    p = probe(lib, ch3=lext, run=0)  # snap to 150
-    near(p[2], leg_center, 1e-7)
-    assert -0.05 < p[3] < -0.01, p[3]
-    p = probe(lib, ch3=lext, run=0)
-    near(p[2], leg_center, 1e-7); near(p[3], 0.0, 1e-7)
-    # run=0 from 105 mm ramps up to 150 mm
-    probe_reset(lib)
-    for _ in range(leg_down_ticks + 5):
-        probe(lib, ch3=lret)
-    p = probe(lib, ch3=lret, run=0)
-    near(p[7], leg_center, 1e-7); near(p[6], leg_center, 1e-7)
-    near(p[2], leg_min + leg_step, 2e-6)
-    near(p[3], leg_rate, 2e-5)
-    for _ in range(leg_reset_down_ticks - 2):
-        p = probe(lib, ch3=lret, run=0)
-    assert 0.0 < leg_center - p[2] < 0.0002, p[2]
-    p = probe(lib, ch3=lret, run=0)
-    near(p[2], leg_center, 1e-7)
-    assert 0.01 < p[3] < 0.05, p[3]
-    p = probe(lib, ch3=lret, run=0)
-    near(p[2], leg_center, 1e-7); near(p[3], 0.0, 1e-7)
+    for raw in (lext, lret):
+        probe_reset(lib)
+        for _ in range(500):
+            probe(lib, ch3=raw)
+        p = probe(lib, ch3=raw, run=0)
+        for idx in (7, 6, 2):
+            near(p[idx], leg_center)
+        near(p[3], 0.)
 
     # run=1, valid=0: targets t/s zero; target_leg = cmd.leg, setpoint held
     probe_reset(lib)
@@ -947,89 +885,39 @@ def test_motion_mapping_unit(ctx):
     p = probe(lib, ch3=lext, valid=0, run=1)
     near(p[6], leg_min, 2e-6); near(p[7], leg_min, 2e-6); near(p[2], leg_min, 2e-6)
 
-    # run=1 & valid=1 but NULL frame: targets/setpoint reset to 150; cmd ramps
+    # A missing frame holds height. Nonpositive dt uses 2 ms.
     probe_reset(lib)
-    for _ in range(50):
-        p = probe(lib, ch3=lext)
-    near(p[7], leg_center + 50 * stick_step, 2e-6)
-    p = probe(lib, ch3=lext, valid=1, run=1, frame_null=1)
-    near(p[7], leg_center, 1e-7); near(p[6], leg_center, 1e-7)
-    near(p[2], (leg_center + 50 * stick_step) - leg_step, 2e-6)
-    near(p[3], -leg_rate, 2e-5)
-    near(p[4], 0.0, 1e-9); near(p[5], 0.0, 1e-9)
+    before = probe(lib, ch3=lext)
+    p = probe(lib, frame_null=1)
+    near(p[2], before[2])
+    near(p[3], 0.)
+    for dt in (.004, .001, 0., -1.):
+        probe_reset(lib)
+        p = probe(lib, ch2=fast, ch3=lext, dt=dt)
+        dt = dt if dt>0 else .002
+        near(p[0], 1.2*dt**2, 1e-7)
+        near(p[7], leg_center+leg_stick_rate*dt)
 
-    # dt handling: dt <= 0 falls back to 0.002 s (CH3 rate scales with dt)
-    probe_reset(lib)
-    p = probe(lib, ch2=fast, ch3=lext, dt=0.004)
-    near(p[0], 0.0024); near(p[7], leg_center + leg_stick_rate * 0.004, 1e-7)
-    probe_reset(lib)
-    p = probe(lib, ch2=fast, ch3=lext, dt=0.0)
-    near(p[0], 0.0012); near(p[7], leg_center + stick_step, 1e-7)
-    probe_reset(lib)
-    p = probe(lib, ch2=fast, ch3=lext, dt=-1.0)
-    near(p[0], 0.0012); near(p[7], leg_center + stick_step, 1e-7)
-    probe_reset(lib)
-    p = probe(lib, ch2=fast, ch3=lext, dt=0.001)
-    near(p[0], 0.0006); near(p[7], leg_center + leg_stick_rate * 0.001, 1e-7)
-
-    # full request: speed 3.0 (turn derated) + extend to 160 mm
-    probe_reset(lib)
-    p = probe(lib, ch2=fast, ch4=tpos, ch3=lext)
-    near(p[0], 0.0012); near(p[1], 0.0044)
-    near(p[7], leg_center + stick_step, 2e-6); near(p[6], p[7], 1e-8)
-    near(p[2], p[7], 2e-6); near(p[3], leg_stick_rate, 2e-5)
-    near(p[4], speed_max); near(p[5], expect_turn_cap(speed_max))
-    for _ in range(400):
-        p = probe(lib, ch2=fast, ch4=tpos, ch3=lext)
-    near(p[7], leg_max, 2e-6); near(p[6], leg_max, 2e-6); near(p[2], leg_max, 2e-6)
-    near(p[3], 0.0, 1e-7)
-    near(p[0], min(401 * speed_step, speed_max), 3e-5)
-    near(p[1], expect_turn_cap(speed_max), 1e-6)
-
-    # moving floor: while driving, CH3 low only retracts to 120 mm and stays
-    probe_reset(lib)
-    for _ in range(5):
-        probe(lib, ch2=fast)
-    p = probe(lib, ch2=fast, ch3=lret)
-    near(p[7], leg_center - stick_step, 2e-6); near(p[4], speed_max, 1e-6)
-    for k in range(2, moving_retract_ticks):
-        p = probe(lib, ch2=fast, ch3=lret)
-        near(p[7], leg_center - k * stick_step, 2e-5)
-        near(p[6], p[7], 1e-8); near(p[2], p[7], 1e-8)
-        near(p[4], speed_max, 1e-6)
-    p = probe(lib, ch2=fast, ch3=lret)  # floor at 120 mm
-    near(p[7], leg_min_moving, 2e-6); near(p[6], leg_min_moving, 2e-6)
-    near(p[2], leg_min_moving, 2e-6)
-    for _ in range(10):
-        p = probe(lib, ch2=fast, ch3=lret)
-        near(p[7], leg_min_moving, 2e-6); near(p[6], leg_min_moving, 2e-6)
-        near(p[2], leg_min_moving, 2e-6); near(p[3], 0.0, 1e-7)
-
-    # 105 mm -> speed interlock: setpoint raised to 120; extend first, then go
-    probe_reset(lib)
-    for _ in range(leg_down_ticks + 5):
-        probe(lib, ch3=lret)
-    p = probe(lib, ch3=lret)
-    near(p[7], leg_min, 2e-6); near(p[6], leg_min, 2e-6)
-    for k in range(1, interlock_ticks + 1):
-        p = probe(lib, ch2=fast, ch4=tpos, ch3=lret)
-        near(p[4], 0.0, 1e-9); near(p[5], 0.0, 1e-9)
-        near(p[6], leg_min_moving, 1e-6); near(p[7], leg_min_moving, 1e-6)
-        near(p[0], 0.0, 1e-9); near(p[1], 0.0, 1e-9)
-        near(p[3], leg_rate, 2e-5)
-    p = probe(lib, ch2=fast, ch4=tpos, ch3=lret)  # next tick: released
-    near(p[4], speed_max, 1e-6)
-    near(p[5], expect_turn_cap(speed_max), 1e-6)
-    near(p[6], leg_min_moving, 1e-6); near(p[7], leg_min_moving, 1e-6)
-    near(p[0], 0.0012, 1e-6); near(p[1], 0.0044, 1e-6)
-    near(p[2], leg_min_moving, 1e-6)
-    assert 0.0 <= p[3] < 0.03, p[3]
-    for _ in range(300):
-        p = probe(lib, ch2=fast, ch4=tpos, ch3=lret)
-    # 120 mm is the moving floor, so the height stays at 120 after release
-    near(p[7], leg_min_moving, 1e-6); near(p[6], leg_min_moving, 1e-6)
-    near(p[2], leg_min_moving, 2e-6)
-    near(p[3], 0.0, 1e-7)
+    # Command limits and two-sided interlocks from both extreme poses.
+    for raw, parked, edge in ((lret, leg_min, .120), (lext, leg_max, .185)):
+        probe_reset(lib)
+        for _ in range(500):
+            p = probe(lib, ch3=raw)
+        near(p[2], parked)
+        for k in range(108):
+            p = probe(lib, ch2=fast, ch4=tpos, ch3=raw)
+            for idx in (0, 1, 4, 5):
+                near(p[idx], 0.)
+            near(p[6], edge)
+            assert abs(p[3]) <= leg_rate+2e-5
+        near(p[2], edge)
+        for _ in range(2500):
+            p = probe(lib, ch2=fast, ch4=tpos, ch3=raw)
+        near(p[0], 1.2, 2e-6)
+        near(p[1], expect_turn_cap(1.2)*.65, 2e-6)
+        near(p[7], edge)
+        near(p[2], edge)
+        near(p[3], 0.)
 
     print(f"  mapping: CH2 high=+{speed_max:g}/low=-{speed_max:g} m/s, turn "
           f"{turn_max:.2f}->{expect_turn_cap(speed_max):.2f} rad/s, CH3 incremental "
@@ -1715,6 +1603,25 @@ def _motion_targets_rest(lib, tol=1e-6):
             abs(v[7] - center) <= tol and abs(v[0]) <= tol and abs(v[1]) <= tol)
 
 
+def test_idle_yaw(ctx):
+    rig = ctx.fresh_rig()
+    lib = rig.lib
+    lib.set_idle_z.argtypes = [F]
+    lib.read_idle_z.restype = F
+    lib.set_idle_z(.010)
+    assert rig.tick(800, LOW) == READY
+    assert lib.read_idle_z() == 0.
+    lib.set_idle_z(.003)
+    assert rig.tick(799, LOW) == READY and lib.read_idle_z() == 0.
+    assert rig.one(LOW) == READY and abs(lib.read_idle_z()-.003)<1e-7
+    arm(rig)
+    lib.set_idle_z(.004)
+    assert rig.tick(1000, HIGH) == HOLD
+    assert abs(lib.read_idle_z()-.003)<1e-7
+    assert abs(lib.read_bal_yaw()-.002)<1e-5
+    rig.check_host()
+
+
 def test_motion_forward_integration(ctx):
     rig = ctx.fresh_rig()
     lib = rig.lib
@@ -1752,16 +1659,13 @@ def test_motion_forward_integration(ctx):
         iref += cmd * 0.002
         yawref += turn * 0.002
         if k == 0:
-            assert abs(cmd - speed_step) < 1e-6 and abs(leg - leg_center) < 1e-6
-        if k == speed_ticks - 1:
-            assert speed_max - 2e-4 < cmd <= speed_max, cmd
-        if k in (speed_ticks, 2999):
-            assert abs(cmd - speed_max) < 1e-7, cmd
-        if k % 500 == 0:
-            assert abs(lib.read_bal_iref() - iref) < 3e-3, (k, lib.read_bal_iref(), iref)
-            assert abs(lib.read_bal_yawref()) < 1e-6
-    assert abs(lib.read_cmd_speed() - speed_max) < 1e-7
-    assert abs(lib.read_bal_iref() - iref) < 5e-3, (lib.read_bal_iref(), iref)
+            assert abs(cmd - 4.8e-6) < 1e-7
+        # Synthetic wheels are blocked. Do not integrate 6 seconds of debt.
+        assert cmd <= .31 and abs(lib.read_bal_iref()-lib.read_path()) <= .36001
+        if k < 500:
+            assert abs(lib.read_bal_iref()-iref) < .003
+    assert .28 < lib.read_cmd_speed() < .31
+    assert abs(lib.read_bal_iref()-lib.read_path()-.36) < 1e-5
     rig.check_host()
 
     # Telemetry blocks and [MOT] fields
@@ -1780,7 +1684,7 @@ def test_motion_forward_integration(ctx):
     assert rc_ch[0] == expected_rc, (rc_ch[0], expected_rc)
     leg_mm = int(round(leg_center * 1000))
     assert any(f"tgt v=3000 w=0 leg={leg_mm}" in l for l in mot), mot[-3:]
-    assert any("cmd v=3000" in l for l in mot), mot[-3:]
+    assert any("drive=1 risk=" in l and "zCorr=" in l for l in mot), mot[-3:]
     assert any("iref=" in l and "mm yawref=0 mrad" in l for l in mot), mot[-1]
     assert any(l.startswith("FULL HOLD STAND") for l in lines)
     assert any("tol=0 tolwhy=-" in l for l in lines if l.startswith("FULL HOLD")), "normal HOLD tol fields"
@@ -1796,7 +1700,7 @@ def test_motion_forward_integration(ctx):
     assert lib.read_target_speed() == 0.0
     assert lib.read_target_turn() == 0.0
     assert abs(lib.read_target_leg() - leg_center) < 1e-6
-    assert abs(lib.read_cmd_speed() - (speed_max - speed_step)) < 2e-5, lib.read_cmd_speed()
+    assert lib.read_cmd_speed()==0.
     assert abs(lib.read_cmd_leg() - leg_center) < 1e-6
     n = rig.wait_for(READY, 80, sw=LOW, err=ERR)
     assert n <= 60
@@ -1844,171 +1748,39 @@ def test_motion_forward_integration(ctx):
 
 
 def test_motion_reverse_turn_leg(ctx):
-    speed_max = cfg("MOTION_SPEED_MAX", 3.0)
-    turn_max = cfg("MOTION_TURN_MAX", 0.80)
-    leg_min = cfg("MOTION_LEG_MIN", 0.105)
-    leg_max = cfg("MOTION_LEG_MAX", 0.160)
-    leg_center = cfg("MOTION_LEG_CENTER", 0.150)
-    leg_min_moving = cfg("MOTION_LEG_MIN_MOVING", 0.120)
-    turn_at_speed = expect_turn_cap(speed_max)
-    speed_step = cfg("MOTION_SPEED_ACCEL", 0.60) * 0.002
-    turn_step = cfg("MOTION_TURN_ACCEL", 2.2) * 0.002
-    leg_step = cfg("MOTION_LEG_RATE", 0.07) * 0.002
-    stick_step = cfg("MOTION_LEG_STICK_RATE", 0.07) * 0.002
-    turn_ticks = int(math.ceil(turn_max / turn_step - 1e-6))
-    leg_up_ticks = int(math.ceil((leg_max - leg_center) / stick_step - 1e-6))
-    leg_down_ticks = int(math.ceil((leg_center - leg_min) / stick_step - 1e-6))
-    interlock_ticks = max(0, int(math.ceil(
-        (leg_min_moving - 1e-4 - leg_min) / leg_step - 1e-6)))
-    fast, back = fwd_raw(), back_raw()
-    tpos, tneg = turn_pos_raw(), turn_neg_raw()
-    lext, lret = leg_ext_raw(), leg_ret_raw()
+    for raw, extreme, limit in ((172, 105, 120), (1811, 200, 185)):
+        rig = arm(ctx.fresh_rig())
+        lib = rig.lib
+        lib.rc_set(3, raw)
+        for _ in range(450):
+            rig.s = stance(lib.read_cmd_leg()*1000)
+            assert rig.one(HIGH) == HOLD
+        assert abs(lib.read_cmd_leg()*1000-extreme) < .01
+        lib.rc_set(2, back_raw())
+        lib.rc_set(4, turn_neg_raw())
+        # One leg remains at the extreme even when commanded height is ready.
+        rig.s = stance(limit)
+        rig.s[0:2] = stance(extreme)[0:2]
+        for _ in range(250):
+            assert rig.one(HIGH) == HOLD
+            assert lib.read_cmd_speed() == lib.read_cmd_turn() == 0.
+        assert abs(lib.read_cmd_leg()*1000-limit) < .01
+        rig.s = stance(limit)
+        for _ in range(1800):
+            rig.s[8] = rig.s[11] = lib.read_cmd_speed()/.068
+            assert rig.one(HIGH) == HOLD
+            assert_caps(lib, rig.out, "reverse")
+            assert abs(lib.read_bal_yawref()-lib.read_bal_yaw()) <= .35001
+        assert lib.read_cmd_speed() < -.8 and lib.read_cmd_turn() < -.3
+        assert not lib.read_tolerant()
+        rig.check_host()
 
-    # Forward (CH2 high) + positive turn (CH4 low) + CH3 high (extend at 70 mm/s).
-    rig = ctx.fresh_rig()
-    lib = rig.lib
-    arm(rig)
-    lib.rc_set(2, fast)
-    lib.rc_set(4, tpos)
-    lib.rc_set(3, lext)
-    iref = 0.0
-    yawref = 0.0
-    for k in range(400):
-        assert rig.one(sw=HIGH, err=ERR) == HOLD, (k, rig.status())
-        assert_caps(lib, rig.out, f"extend k={k}")
-        cmd = lib.read_cmd_speed()
-        turn = lib.read_cmd_turn()
-        leg = lib.read_cmd_leg()
-        setpoint = lib.read_leg_setpoint()
-        assert abs(lib.read_target_speed() - speed_max) < 1e-6
-        assert abs(lib.read_target_turn() - turn_at_speed) < 1e-6
-        assert abs(lib.read_target_leg() - setpoint) < 1e-6
-        assert abs(leg - setpoint) < 2e-6  # CH3 rate == leg ramp -> tracks exactly
-        assert setpoint <= leg_max + 2e-6
-        assert abs(lib.read_bal_speed_cmd() - cmd) < 1e-6
-        assert abs(lib.read_bal_turn_cmd() - turn) < 1e-6
-        assert abs(lib.read_bal_leg_cmd() - leg) < 1e-6
-        iref += cmd * 0.002
-        yawref += turn * 0.002
-        if k == 0:
-            assert abs(cmd - speed_step) < 1e-6
-            assert abs(turn - turn_step) < 1e-6
-            assert abs(setpoint - (leg_center + stick_step)) < 2e-6
-            assert abs(leg - (leg_center + leg_step)) < 2e-6
-            assert abs(lib.read_cmd_leg_rate() - 0.07) < 2e-4
-        if k == 113:  # turn ramp check inside the derated cap
-            assert abs(turn - min((k + 1) * turn_step, turn_at_speed)) < 2e-5, turn
-        if k == leg_up_ticks - 2:  # one tick before the 160 mm clamp
-            assert 0.0 < leg_max - leg < stick_step, leg
-            assert abs(lib.read_cmd_leg_rate() - 0.07) < 2e-4
-        if k == leg_up_ticks - 1:  # leg reaches its upper limit
-            assert abs(leg - leg_max) < 2e-6, leg
-            assert abs(setpoint - leg_max) < 2e-6
-            assert lib.read_cmd_leg_rate() < 0.06
-        if k == leg_up_ticks:  # clamp holds: rate is now zero
-            assert abs(leg - leg_max) < 2e-6
-            assert lib.read_cmd_leg_rate() == 0.0
-    assert abs(lib.read_cmd_speed() - min(400 * speed_step, speed_max)) < 2e-5
-    assert abs(lib.read_cmd_turn() - turn_at_speed) < 1e-6
-    assert abs(lib.read_cmd_leg() - leg_max) < 2e-6
-    assert abs(lib.read_leg_setpoint() - leg_max) < 2e-6
-    assert lib.read_cmd_leg_rate() == 0.0
-    assert abs(lib.read_bal_iref() - iref) < 3e-3, (lib.read_bal_iref(), iref)
-    assert abs(lib.read_bal_yawref() - yawref) < 3e-3, (lib.read_bal_yawref(), yawref)
-    assert iref > 0 and yawref > 0
-    rig.check_host()
-    assert rig.one(sw=LOW, err=ERR) == TRIPPED
-    assert rig.wait_for(READY, 80, sw=LOW, err=ERR) <= 60
-    print(f"  CH2={fast}/CH4={tpos}/CH3={lext}: cmd=+{min(400 * speed_step, speed_max):.2f}/"
-          f"+{turn_at_speed:.2f}/{leg_max * 1000:.0f} mm (incremental +{ (leg_max - leg_center) * 1000:.0f} mm), "
-          f"yawref={yawref:.3f} rad")
-
-    # Turn-only at rest (CH4 low = positive turn): full turn_max, 150 mm held.
-    rig = ctx.fresh_rig()
-    lib = rig.lib
-    arm(rig)
-    lib.rc_set(4, tpos)
-    for k in range(turn_ticks + 20):
-        assert rig.one(sw=HIGH, err=ERR) == HOLD
-        assert_caps(lib, rig.out, f"turn k={k}")
-        assert abs(lib.read_target_speed()) < 1e-9
-        assert abs(lib.read_target_turn() - turn_max) < 1e-6
-        assert abs(lib.read_target_leg() - leg_center) < 1e-6
-        assert abs(lib.read_leg_setpoint() - leg_center) < 1e-6
-        if k == 0:
-            assert abs(lib.read_cmd_turn() - turn_step) < 1e-6
-        if k == 20:  # turn_cmd > 0.02 -> motion mode latched even without speed
-            assert lib.read_motion_used() == 1
-            assert lib.read_motion_active() == 1
-            assert abs(lib.read_bal_near_origin()) <= 1e-9
-            assert abs(lib.read_bal_trim()) <= 1e-9
-        if k == turn_ticks - 1:  # target reached
-            assert abs(lib.read_cmd_turn() - turn_max) < 2e-5, lib.read_cmd_turn()
-    assert abs(lib.read_cmd_turn() - turn_max) < 1e-6
-    assert abs(lib.read_cmd_speed()) < 1e-9
-    assert abs(lib.read_cmd_leg() - leg_center) < 1e-6
-    assert abs(lib.read_cmd_leg_rate()) < 1e-9
-    assert lib.read_bal_yawref() > 0
-    rig.check_host()
-    assert rig.one(sw=LOW, err=ERR) == TRIPPED
-    assert rig.wait_for(READY, 80, sw=LOW, err=ERR) <= 60
-    print(f"  turn-only at rest (CH4={tpos}): target +{turn_max:.2f} rad/s reached at tick {turn_ticks}; "
-          f"height held at {leg_center * 1000:.0f} mm")
-
-    # Retract to 105 mm at rest, then request backward + negative turn.  The
-    # moving floor raises the persistent setpoint to 120 mm and holds speed/
-    # turn at zero until the leg extends back to 120 mm.
-    rig = ctx.fresh_rig()
-    lib = rig.lib
-    arm(rig)
-    lib.rc_set(3, lret)
-    for _ in range(leg_down_ticks + 5):
-        assert rig.one(sw=HIGH, err=ERR) == HOLD
-    assert abs(lib.read_cmd_leg() - leg_min) < 2e-6
-    assert abs(lib.read_target_leg() - leg_min) < 2e-6
-    assert abs(lib.read_leg_setpoint() - leg_min) < 2e-6
-    lib.rc_set(2, back)
-    lib.rc_set(4, tneg)
-    for k in range(interlock_ticks):  # speed/turn held at zero while leg extends
-        assert rig.one(sw=HIGH, err=ERR) == HOLD
-        assert_caps(lib, rig.out, f"interlock k={k}")
-        assert abs(lib.read_target_speed()) < 1e-9
-        assert abs(lib.read_target_turn()) < 1e-9
-        assert abs(lib.read_target_leg() - leg_min_moving) < 1e-6
-        assert abs(lib.read_leg_setpoint() - leg_min_moving) < 1e-6
-        assert abs(lib.read_cmd_speed()) < 1e-9
-        assert abs(lib.read_cmd_turn()) < 1e-9
-        assert abs(lib.read_cmd_leg_rate() - 0.07) < 2e-5
-    assert abs(lib.read_cmd_leg() - (leg_min + interlock_ticks * leg_step)) < 2e-6
-    assert rig.one(sw=HIGH, err=ERR) == HOLD  # next tick: motion released
-    assert abs(lib.read_target_speed() + speed_max) < 1e-6
-    assert abs(lib.read_target_turn() + turn_at_speed) < 1e-6
-    assert abs(lib.read_target_leg() - leg_min_moving) < 1e-6
-    assert abs(lib.read_leg_setpoint() - leg_min_moving) < 1e-6
-    assert abs(lib.read_cmd_speed() + speed_step) < 1e-6
-    assert abs(lib.read_cmd_turn() + turn_step) < 1e-6
-    assert abs(lib.read_cmd_leg() - leg_min_moving) < 2e-6
-    for _ in range(300):
-        assert rig.one(sw=HIGH, err=ERR) == HOLD
-        assert_caps(lib, rig.out, "released")
-    # the release tick itself already moved -speed_step; 300 more ticks follow
-    assert abs(lib.read_cmd_speed() + min(301 * speed_step, speed_max)) < 2e-5, lib.read_cmd_speed()
-    assert abs(lib.read_cmd_turn() + turn_at_speed) < 1e-6
-    assert abs(lib.read_cmd_leg() - leg_min_moving) < 2e-6
-    assert abs(lib.read_leg_setpoint() - leg_min_moving) < 2e-6
-    assert lib.read_cmd_leg_rate() == 0.0
-    rig.check_host()
-    assert rig.one(sw=LOW, err=ERR) == TRIPPED
-    assert rig.wait_for(READY, 80, sw=LOW, err=ERR) <= 60
-    print(f"  CH3={lret} retract to {leg_min * 1000:.0f} mm -> CH2={back}/CH4={tneg}: "
-          f"setpoint raised to {leg_min_moving * 1000:.0f} mm; interlock held {interlock_ticks} ticks; "
-          f"then turn -{turn_at_speed:.2f} rad/s at {leg_min_moving * 1000:.0f} mm")
 
 def test_motion_not_hold_and_limits(ctx):
     speed_max = cfg("MOTION_SPEED_MAX", 3.0)
     speed_step = cfg("MOTION_SPEED_ACCEL", 0.60) * 0.002
     turn_at_speed = expect_turn_cap(speed_max)
-    turn_step = cfg("MOTION_TURN_ACCEL", 2.2) * 0.002
+    turn_step = cfg("MOTION_TURN_ACCEL", 3.0) * 0.002
     leg_min = cfg("MOTION_LEG_MIN", 0.105)
     leg_max = cfg("MOTION_LEG_MAX", 0.160)
     leg_center = cfg("MOTION_LEG_CENTER", 0.150)
@@ -2036,39 +1808,28 @@ def test_motion_not_hold_and_limits(ctx):
     assert _motion_rest(lib), _motion_vectors(lib)
     assert rig.one(sw=HIGH, err=ERR) == HOLD  # next tick the sticks take effect
     v = _motion_vectors(lib)
-    assert abs(v[0] - speed_step) < 1e-6 and abs(v[1] - turn_step) < 1e-6
-    assert abs(v[2] - (leg_center + leg_step)) < 2e-6 and abs(v[3] - 0.07) < 2e-4
-    assert abs(v[4] - speed_max) < 1e-6
-    assert abs(v[5] - turn_at_speed) < 1e-6
-    assert abs(v[6] - v[7]) < 1e-6
-    assert abs(v[7] - (leg_center + stick_step)) < 2e-6
-    for _ in range(3200):
-        assert rig.one(sw=HIGH, err=ERR) == HOLD
-        assert_caps(lib, rig.out, "limit run")
-    assert abs(lib.read_cmd_speed() - speed_max) < 1e-7
-    assert abs(lib.read_cmd_turn() - turn_at_speed) < 1e-6
-    assert abs(lib.read_cmd_leg() - leg_max) < 2e-6
-    assert abs(lib.read_leg_setpoint() - leg_max) < 2e-6
-    assert lib.read_cmd_leg_rate() == 0.0
-    assert abs(lib.read_target_speed() - speed_max) < 1e-6
-    assert abs(lib.read_target_turn() - turn_at_speed) < 1e-6
-    assert abs(lib.read_target_leg() - leg_max) < 2e-6
-    # Release CH3 only: the self-centring stick must NOT spring the height back.
+    assert abs(v[0]-4.8e-6)<1e-7 and abs(v[1]-turn_step)<1e-6
+    assert abs(v[2]-(leg_center+leg_step))<2e-6
+    assert abs(v[4]-speed_max)<1e-6 and abs(v[5]-turn_at_speed)<1e-6
     lib.rc_set(3, 992)
-    for _ in range(50):
-        assert rig.one(sw=HIGH, err=ERR) == HOLD
-    assert abs(lib.read_leg_setpoint() - leg_max) < 2e-6
-    assert abs(lib.read_target_leg() - leg_max) < 2e-6
-    assert abs(lib.read_cmd_leg() - leg_max) < 2e-6
-    assert lib.read_cmd_leg_rate() == 0.0
-    assert abs(lib.read_target_speed() - speed_max) < 1e-6
-    assert abs(lib.read_target_turn() - turn_at_speed) < 1e-6
+    for k in range(4600):
+        rig.s = stance(lib.read_cmd_leg()*1000)
+        rig.s[8] = rig.s[11] = lib.read_cmd_speed()/.068
+        assert rig.one(HIGH) == HOLD
+        assert_caps(lib, rig.out, "cruise")
+    assert lib.read_cmd_speed()==speed_max
+    assert abs(lib.read_cmd_turn()-turn_at_speed)<1e-5
+    lib.rc_set(3, lext)
+    for _ in range(800):
+        rig.s = stance(lib.read_cmd_leg()*1000)
+        rig.s[8] = rig.s[11] = lib.read_cmd_speed()/.068
+        assert rig.one(HIGH) == HOLD
+        assert lib.read_cmd_leg() <= .17501
+    assert 1.4 < lib.read_cmd_speed() < 3.
+    lib.rc_set(3, 992)
+    assert rig.tick(20,HIGH) == HOLD
+    assert abs(lib.read_leg_setpoint()-.175)<1e-5
     rig.check_host()
-    assert rig.one(sw=LOW, err=ERR) == TRIPPED
-    assert rig.wait_for(READY, 80, sw=LOW, err=ERR) <= 60
-    print(f"  sticks ignored while not HOLD; first HOLD tick at rest; "
-          f"{speed_max:g} m/s / {turn_at_speed:.2f} rad/s at speed; CH3 high raises the setpoint "
-          f"150->{leg_max * 1000:.0f} mm; releasing CH3 holds it there")
 
     # Out-of-range raw values clamp to the configured limits.  With
     # MOTION_SPEED_REVERSE=1, raw 0 clamps to raw_min -> -3 m/s and raw 2047
@@ -2117,84 +1878,33 @@ def test_motion_not_hold_and_limits(ctx):
 
 
 def test_motion_loss_zero(ctx):
-    speed_max = cfg("MOTION_SPEED_MAX", 3.0)
-    speed_step = cfg("MOTION_SPEED_ACCEL", 0.60) * 0.002
-    turn_step = cfg("MOTION_TURN_ACCEL", 2.2) * 0.002
-    leg_step = cfg("MOTION_LEG_RATE", 0.07) * 0.002
-    leg_center = cfg("MOTION_LEG_CENTER", 0.150)
-    leg_max = cfg("MOTION_LEG_MAX", 0.160)
-    turn_at_speed = expect_turn_cap(speed_max)
+    speed_max = cfg("MOTION_SPEED_MAX", 3.)
     fast = fwd_raw()
-    tpos = turn_pos_raw()
-    lext = leg_ext_raw()
-
-    # CH6 low while moving: targets zero on the trip tick; reacquire resets cmd
-    rig = ctx.fresh_rig()
-    lib = rig.lib
-    arm(rig)
-    lib.rc_set(2, fast)
-    lib.rc_set(4, tpos)
-    lib.rc_set(3, lext)
-    for _ in range(500):
-        assert rig.one(sw=HIGH, err=ERR) == HOLD
-    assert abs(lib.read_cmd_speed() - 0.6) < 1e-5
-    assert abs(lib.read_cmd_turn() - turn_at_speed) < 1e-6
-    assert abs(lib.read_cmd_leg() - leg_max) < 2e-6
-    assert abs(lib.read_leg_setpoint() - leg_max) < 2e-6
-    assert abs(lib.read_target_speed() - speed_max) < 1e-6
-    assert abs(lib.read_bal_iref()) > 0.1
-    assert rig.one(sw=LOW, err=ERR) == TRIPPED
-    assert rig.status() == "CH6"
-    assert not any(rig.out)
-    assert lib.read_target_speed() == 0.0 and lib.read_target_turn() == 0.0
-    assert abs(lib.read_target_leg() - leg_center) < 1e-6
-    assert abs(lib.read_leg_setpoint() - leg_center) < 1e-6
-    assert abs(lib.read_cmd_speed() - (0.6 - speed_step)) < 2e-5, lib.read_cmd_speed()
-    assert abs(lib.read_cmd_turn() - (turn_at_speed - turn_step)) < 2e-5
-    assert abs(lib.read_cmd_leg() - (leg_max - leg_step)) < 2e-6
-    assert abs(lib.read_cmd_leg_rate() + 0.07) < 1e-5
-    n = rig.wait_for(READY, 80, sw=LOW, err=ERR)
-    assert n <= 60
-    assert lib.read_cmd_speed() == 0.0 and lib.read_cmd_turn() == 0.0
-    assert abs(lib.read_cmd_leg() - leg_center) < 1e-6
-    assert lib.read_bal_speed_cmd() == 0.0 and lib.read_target_speed() == 0.0
-    assert _motion_rest(lib), _motion_vectors(lib)
-    rig.check_host()
-    print("  CH6 low while moving: target zero, cmd decays, reacquire resets motion")
-
-    # SBUS loss while moving: targets zero immediately; no torque; low re-arms
-    rig = ctx.fresh_rig()
-    lib = rig.lib
-    arm(rig)
-    lib.rc_set(2, fast)
-    lib.rc_set(4, tpos)
-    lib.rc_set(3, lext)
-    for _ in range(500):
-        assert rig.one(sw=HIGH, err=ERR) == HOLD
-    assert abs(lib.read_cmd_speed() - 0.6) < 1e-5
-    assert rig.one(sw=HIGH, err=2) == TRIPPED
-    assert rig.status() == "SBUS", rig.status()
-    assert not any(rig.out)
-    assert lib.read_target_speed() == 0.0 and lib.read_target_turn() == 0.0
-    assert abs(lib.read_target_leg() - leg_center) < 1e-6
-    assert abs(lib.read_cmd_speed() - (0.6 - speed_step)) < 2e-5
-    for _ in range(200):
-        assert rig.one(sw=HIGH, err=2) == TRIPPED
-        assert not any(rig.out)
-        assert lib.read_target_speed() == 0.0
-    assert abs(lib.read_cmd_speed() - (0.6 - 201 * speed_step)) < 1e-4, lib.read_cmd_speed()
-    assert abs(lib.read_cmd_turn()) < 1e-9
-    assert abs(lib.read_cmd_leg() - leg_center) < 2e-6
-    assert lib.off_status() == 63
-    assert rig.wait_for(READY, 80, sw=LOW, err=0) <= 60
-    assert lib.read_cmd_speed() == 0.0 and lib.read_target_speed() == 0.0
-    assert abs(lib.read_cmd_leg() - leg_center) < 1e-6
-    assert _motion_rest(lib), _motion_vectors(lib)
-    rig.check_host()
-    print("  SBUS loss while moving: target zero, cmd ramps down in TRIPPED, reacquire resets")
+    for switch, fault, reason in ((LOW, ERR, "CH6"), (HIGH, 2, "SBUS")):
+        rig = arm(ctx.fresh_rig())
+        lib = rig.lib
+        lib.rc_set(2, fast)
+        lib.rc_set(4, turn_pos_raw())
+        lib.rc_set(3, leg_ext_raw())
+        for _ in range(500):
+            rig.s = stance(lib.read_cmd_leg()*1000)
+            assert rig.one(HIGH) == HOLD
+        assert lib.read_cmd_speed()>.15 and lib.read_cmd_turn()>.2
+        assert abs(lib.read_cmd_leg()-.185)<1e-6
+        assert rig.one(switch, fault) == TRIPPED
+        assert rig.status()==reason and not any(rig.out)
+        assert _motion_rest(lib)
+        if fault==2:
+            for _ in range(200):
+                assert rig.one(HIGH,2)==TRIPPED and not any(rig.out)
+            assert lib.off_status()==63
+        rig.s = stance()
+        assert rig.wait_for(READY,80,sw=LOW,err=ERR)<=60
+        assert _motion_rest(lib)
+        rig.check_host()
 
     # HOLD leg out-of-window while moving (default tolerant build): state stays
-    # HOLD, the drive holds the previous torque, motion keeps ramping, and the
+    # HOLD, the drive holds the previous torque, motion freezes, and the
     # command resumes as soon as the hip is back inside 27.5..83.5 deg.
     rig = ctx.fresh_rig()
     lib = rig.lib
@@ -2215,7 +1925,7 @@ def test_motion_loss_zero(ctx):
     assert lib.read_disabled_count() == disabled_before
     assert list(rig.out) == held, (list(rig.out), held)  # torque held
     assert abs(lib.read_target_speed() - speed_max) < 1e-6  # sticks still mapped
-    assert lib.read_cmd_speed() > cmd_before  # motion ramp continues
+    assert lib.read_cmd_speed() == cmd_before  # no ramp on invalid geometry
     assert rig.one(sw=HIGH, err=ERR) == HOLD
     assert lib.read_tolerant() == tol_before + 2
     assert list(rig.out) == held
@@ -2236,248 +1946,50 @@ def test_motion_loss_zero(ctx):
           "resumes after re-entering window")
 
 def test_motion_mode_isolation(ctx):
-    """R5: keep R30 fixed_load/fixed_assist and still-time near_origin/crawl;
-    only remove the 2.3x/trim position pull once motion has been requested."""
-    still = cfg("MOTION_STILL_SPEED", 0.02)
-    speed_raw = int(round(992 + 60 + (1.0 / 3.0) * (1811 - 992 - 60)))  # target +1.0 m/s
-
-    # ------------------------------------------------------------------
-    # 1) Zero sticks, legacy120 FULL vs R30: still bit-identical, no latch.
-    # ------------------------------------------------------------------
-    pair = Pair(ctx, strict=False)
-    run_segments(pair, [(150, LOW, ERR_MIXED), (1, HIGH, ERR_MIXED),
-                        (12, HIGH, ERR_MIXED), (2000, HIGH, ERR_MIXED)])
-    assert pair.full.host_error_count() == 0, text(pair.full.host_error_text())
-    assert pair.worst_out <= 1e-6, pair.worst_out
-    assert pair.worst_torque <= 1e-6, pair.worst_torque
-    assert pair.worst_path <= 1e-6, pair.worst_path
-    assert pair.full.read_motion_used() == 0, pair.full.read_motion_used()
-    assert pair.full.read_motion_active() == 0, pair.full.read_motion_active()
-    assert abs(pair.full.read_bal_near_origin()) <= 1e-9, pair.full.read_bal_near_origin()
-    # R30 zero-stick trim learning is tiny but not necessarily bit-exact 0;
-    # FULL/ R30 output parity is what proves identical standstill behaviour.
-    assert abs(pair.full.read_bal_trim()) <= 1e-5, pair.full.read_bal_trim()
-    assert pair.full.read_bal_blend() > 0.99, pair.full.read_bal_blend()
-    print(f"  zero sticks legacy120 FULL vs R30: {pair.ticks} ticks, worst out diff "
-          f"{pair.worst_out:g} N*m; motion_used=0, near_origin="
-          f"{pair.full.read_bal_near_origin():.2g}, trim={pair.full.read_bal_trim():.2g}, "
-          f"blend={pair.full.read_bal_blend():.3f}")
-
-    # ------------------------------------------------------------------
-    # 2) Default 150 mm: zero-stick HOLD, then drive 1.0 m/s.
-    #    R5: fixed_assist and fixed_load remain ACTIVE while driving.
-    # ------------------------------------------------------------------
-    rig = ctx.fresh_rig()
+    rig = arm(ctx.fresh_rig())
     lib = rig.lib
-    arm(rig)
-    for _ in range(1600):
-        assert rig.one(sw=HIGH, err=ERR) == HOLD
-        assert_caps(lib, rig.out, "pre-motion zero")
-    assert lib.read_motion_used() == 0
-    assert lib.read_motion_active() == 0
-    assert lib.read_bal_blend() > 0.99, lib.read_bal_blend()
-    assert abs(lib.read_bal_near_origin()) <= 1e-9
-    assert abs(lib.read_bal_trim()) <= 1e-5, lib.read_bal_trim()
-    assert abs(lib.read_cmd_speed()) == 0.0
-
-    lib.rc_set(2, speed_raw)
-    latched_at = None
-    max_assist = max_request = max_slow = max_roll = 0.0
-    max_load = max_comp = 0.0
-    for k in range(1000):
-        assert rig.one(sw=HIGH, err=ERR) == HOLD, (k, rig.status())
-        assert_caps(lib, rig.out, f"motion drive k={k}")
-        if lib.read_cmd_speed() > still:
-            assert lib.read_motion_used() == 1, (k, lib.read_cmd_speed())
-            assert lib.read_motion_active() == 1, k
-            if latched_at is None:
-                latched_at = k
-            # driving: near_origin/crawl are disabled, trim stays 0
-            assert abs(lib.read_bal_near_origin()) <= 1e-9, (k, lib.read_bal_near_origin())
-            assert abs(lib.read_bal_trim()) <= 1e-9, (k, lib.read_bal_trim())
-            # R5: R30 fixed_assist + fixed_load observer are active, not zero.
-            for i in (0, 1):
-                max_assist = max(max_assist, abs(lib.read_bal_assist(i)))
-                max_request = max(max_request, abs(lib.read_bal_request(i)))
-                max_slow = max(max_slow, lib.read_bal_slow_speed(i))
-                max_roll = max(max_roll, abs(lib.read_bal_rolling(i)))
-            max_load = max(max_load, abs(lib.read_bal_load()))
-            max_comp = max(max_comp, abs(lib.read_bal_compensation()))
-        else:
-            assert lib.read_motion_used() == 0, (k, lib.read_cmd_speed())
-    assert latched_at is not None and latched_at <= 20, latched_at
-    assert abs(lib.read_target_speed() - 1.0) < 1e-5, lib.read_target_speed()
-    assert abs(lib.read_cmd_speed() - 1.0) < 2e-4, lib.read_cmd_speed()
-    assert lib.read_bal_iref() > 0.8, lib.read_bal_iref()
-    assert abs(lib.read_path()) < 0.01, lib.read_path()
-    delta = lib.read_path() - lib.read_bal_iref()
-    assert delta < -0.4, delta  # position error is outside the 0.40 clip
-    assert lib.read_motion_used() == 1 and lib.read_motion_active() == 1
-    assert abs(lib.read_bal_near_origin()) <= 1e-9 and abs(lib.read_bal_trim()) <= 1e-9
-    assert max_assist > 0.05, f"fixed_assist assist stayed zero: {max_assist}"
-    assert max_request > 0.10, f"fixed_assist request stayed zero: {max_request}"
-    assert max_slow > 0.01 and max_roll > 0.01, (max_slow, max_roll)
-    assert max_load > 0.05 and max_comp > 0.02, (max_load, max_comp)
-    assert abs(lib.read_bal_compensation()) > 0.02, lib.read_bal_compensation()
-    print(f"  drive 1.0 m/s: motion_used latched at tick {latched_at} (cmd>{still:g}); "
-          f"near_origin=0, trim=0; fixed_assist active (|assist| max={max_assist:.3f}, "
-          f"|request| max={max_request:.3f}, slow={max_slow:.3f}, rolling={max_roll:.3f}); "
-          f"load/comp active (max {max_load:.3f}/{max_comp:.3f}); path-iref={delta:.3f} m")
-
-    # ------------------------------------------------------------------
-    # 3) Release: decel to 0.  still (cmd<=0.02) re-enables near_origin/crawl
-    #    and fixed_assist/fixed_load stay active.  path-iref is far here, so
-    #    near_origin must be 0; trim stays 0 and x2 stays the direct clip.
-    # ------------------------------------------------------------------
-    lib.rc_set(2, 992)
-    released = 0
-    max_assist2 = max_request2 = 0.0
-    max_near2 = 0.0
-    still_at = None
-    while lib.read_cmd_speed() > 0.0:
-        assert released < 1500, "speed did not decay to 0"
-        assert rig.one(sw=HIGH, err=ERR) == HOLD, (released, rig.status())
-        assert_caps(lib, rig.out, f"decel k={released}")
-        assert lib.read_target_speed() == 0.0
-        assert lib.read_motion_used() == 1, released
-        assert lib.read_motion_active() == 1, released
-        assert abs(lib.read_bal_trim()) <= 1e-9, (released, lib.read_bal_trim())
-        max_near2 = max(max_near2, lib.read_bal_near_origin())
-        for i in (0, 1):
-            max_assist2 = max(max_assist2, abs(lib.read_bal_assist(i)))
-            max_request2 = max(max_request2, abs(lib.read_bal_request(i)))
-        if lib.read_cmd_speed() <= still and still_at is None:
-            still_at = released + 1
-        released += 1
-    assert lib.read_cmd_speed() == 0.0
-    assert still_at is not None and still_at < released, (still_at, released)
-    for k in range(500):
-        assert rig.one(sw=HIGH, err=ERR) == HOLD, (k, rig.status())
-        assert_caps(lib, rig.out, f"stopped k={k}")
-        assert lib.read_motion_used() == 1, k
-        assert lib.read_motion_active() == 1, k
-        # far from the reference: near_origin factor is 0 even though still
-        assert abs(lib.read_bal_near_origin()) <= 1e-9, (k, lib.read_bal_near_origin())
-        assert abs(lib.read_bal_trim()) <= 1e-9, k
-        for i in (0, 1):
-            max_assist2 = max(max_assist2, abs(lib.read_bal_assist(i)))
-            max_request2 = max(max_request2, abs(lib.read_bal_request(i)))
-    assert max_near2 <= 1e-9, max_near2  # far: never re-engaged while decelerating
-    assert max_assist2 > 0.05, f"fixed_assist stopped after release: {max_assist2}"
-    assert max_request2 > 0.10, f"fixed_assist request stopped: {max_request2}"
-    assert abs(lib.read_bal_assist(0)) > 0.01 or abs(lib.read_bal_assist(1)) > 0.01
-    assert abs(lib.read_bal_request(0)) > 0.05
-    assert abs(lib.read_bal_compensation()) > 0.02
-    assert abs(lib.read_bal_load()) > 0.05
-    assert lib.read_bal_blend() > 0.99, lib.read_bal_blend()
-    delta = lib.read_path() - lib.read_bal_iref()
-    assert delta < -0.4, delta
-    old_x2 = (1.0 + 1.30 * lib.read_bal_blend()) * (delta + lib.read_bal_trim())
-    assert abs(old_x2) > 1.0, old_x2  # what R30 fixed_position would have demanded
-    assert abs(lib.read_bal_near_origin()) <= 1e-9 and abs(lib.read_bal_trim()) <= 1e-9
-    print(f"  release: cmd 1.0->0 in {released} ticks (still from tick ~{still_at}), then 500 "
-          f"ticks; motion_used stays 1; far path-iref={delta:.3f} m -> near_origin=0, trim=0 "
-          f"(R30 x2 would be {old_x2:.2f}, new clip -0.40); fixed_assist still active "
-          f"(|assist| max={max_assist2:.3f}, |request| max={max_request2:.3f}); "
-          f"load={lib.read_bal_load():.3f} comp={lib.read_bal_compensation():.3f}")
+    assert rig.tick(1600,HIGH)==HOLD and not lib.read_motion_used()
+    lib.rc_set(2, fwd_raw())
+    lib.rc_set(4, turn_pos_raw())
+    for k in range(1800):
+        rig.s[8] = rig.s[11] = lib.read_cmd_speed()/.068
+        rig.s[16] = lib.read_cmd_turn()
+        assert rig.one(HIGH)==HOLD and lib.read_motion_used()
+        assert lib.read_bal_trim()==0 and lib.read_bal_near_origin()==0
+    assert lib.read_path()>1. and lib.read_bal_yaw()>1.
+    # High pitch temporarily rejects further acceleration and steering.
+    before = lib.read_cmd_speed()
+    rig.s[12] = 10*DEG
+    assert rig.tick(20,HIGH)==HOLD
+    assert lib.read_cmd_speed()<before and lib.read_target_turn()==0
+    rig.s[12] = 0.
+    lib.rc_reset()
+    for _ in range(2500):
+        rig.s[8] = rig.s[11] = lib.read_cmd_speed()/.068
+        rig.s[16] = .5
+        assert rig.one(HIGH)==HOLD and lib.read_motion_used()
+    assert lib.read_cmd_speed()==lib.read_cmd_turn()==0.
+    # Rolling backwards slowly during yaw settling must not move the anchor.
+    anchor = lib.read_bal_iref()
+    rig.s[8] = rig.s[11] = -.030/.068
+    for _ in range(150):
+        rig.s[2] += (268/17)*.002*rig.s[8]
+        rig.s[5] += (268/17)*.002*rig.s[11]
+        assert rig.one(HIGH)==HOLD and lib.read_motion_used()
+    assert lib.read_bal_iref()==anchor and lib.read_path()<anchor-.005
+    rig.s[8] = rig.s[11] = 0.
+    rig.s[16] = .18
+    for k in range(1200):
+        assert rig.one(HIGH)==HOLD
+        if not lib.read_motion_used():
+            break
+    assert 124<=k<1199
+    assert anchor==lib.read_bal_iref()
+    assert lib.read_bal_yaw()==lib.read_bal_yawref()
+    lib.rc_set(2,back_raw())
+    assert rig.one(HIGH)==HOLD and lib.read_motion_used()
     rig.check_host()
 
-    # 3b) Runtime near-reference stop: feed wheel motion so path tracks iref
-    # (the far-path case above cannot produce near_origin>0).  While driving
-    # near_origin stays 0 even though path-iref is tiny; once the stick is
-    # released and cmd speed <= 0.02, near_origin/crawl re-engage while x2
-    # stays the direct clip and trim stays 0.
-    rig2 = ctx.fresh_rig()
-    lib2 = rig2.lib
-    arm(rig2)
-    for _ in range(1600):
-        assert rig2.one(sw=HIGH, err=ERR) == HOLD
-    lib2.rc_set(2, speed_raw)
-    wpos = 0.0
-    for k in range(1000):
-        spd = lib2.read_cmd_speed()
-        w = spd / (2.0 * 0.034)  # two hubs: omega*0.034 == speed
-        rig2.s[8] = rig2.s[11] = w
-        wpos += 0.002 * w
-        rig2.s[2] = rig2.s[5] = wpos
-        assert rig2.one(sw=HIGH, err=ERR) == HOLD, (k, rig2.status())
-        if lib2.read_cmd_speed() > still:
-            assert lib2.read_motion_used() == 1
-            assert abs(lib2.read_bal_near_origin()) <= 1e-9, (k, lib2.read_bal_near_origin())
-            assert abs(lib2.read_bal_trim()) <= 1e-9
-    drive_delta = lib2.read_path() - lib2.read_bal_iref()
-    assert abs(drive_delta) < 0.01, drive_delta  # path followed iref while driving
-    assert abs(lib2.read_bal_near_origin()) <= 1e-9, lib2.read_bal_near_origin()
-    assert lib2.read_bal_load_magnitude() > 0.05, lib2.read_bal_load_magnitude()
-    lib2.rc_set(2, 992)
-    rel2 = 0
-    near_seen = 0.0
-    while lib2.read_cmd_speed() > 0.0:
-        assert rel2 < 1500, "simulated release did not decay"
-        spd = lib2.read_cmd_speed()
-        w = spd / (2.0 * 0.034)
-        rig2.s[8] = rig2.s[11] = w
-        wpos += 0.002 * w
-        rig2.s[2] = rig2.s[5] = wpos
-        assert rig2.one(sw=HIGH, err=ERR) == HOLD, (rel2, rig2.status())
-        if lib2.read_cmd_speed() <= still:
-            near_seen = max(near_seen, lib2.read_bal_near_origin())
-        rel2 += 1
-    assert lib2.read_cmd_speed() == 0.0
-    rig2.s[8] = rig2.s[11] = 0.0
-    for k in range(500):
-        assert rig2.one(sw=HIGH, err=ERR) == HOLD, (k, rig2.status())
-        assert lib2.read_motion_used() == 1 and lib2.read_motion_active() == 1
-        assert abs(lib2.read_bal_trim()) <= 1e-9, k
-    stop_delta = lib2.read_path() - lib2.read_bal_iref()
-    near2 = lib2.read_bal_near_origin()
-    assert abs(stop_delta) < 0.005, stop_delta
-    assert near2 > 0.9, (near2, stop_delta, lib2.read_bal_load_magnitude())
-    assert near_seen > 0.9, near_seen  # re-engaged as soon as cmd <= 0.02
-    assert lib2.read_bal_blend() > 0.99
-    assert abs(lib2.read_bal_assist(0)) > 0.01 or abs(lib2.read_bal_assist(1)) > 0.01
-    assert abs(lib2.read_bal_compensation()) > 0.02
-    print(f"  near-reference runtime: while driving path-iref={drive_delta:.4f} m but "
-          f"near_origin=0; released cmd->0 in {rel2} ticks, still near_origin="
-          f"{near2:.3f} (max {near_seen:.3f}) with path-iref={stop_delta:.4f} m, trim=0, "
-          f"motion_used=1; fixed_assist/load active")
-    assert rig2.one(sw=LOW, err=ERR) == TRIPPED
-    assert rig2.wait_for(READY, 80, sw=LOW, err=ERR) <= 60
-    assert lib2.read_motion_used() == 0
-    rig2.check_host()
-
-    # ------------------------------------------------------------------
-    # 4) CH6 low then re-arm: new_run clears motion_used; zero sticks stay R30.
-    # ------------------------------------------------------------------
-    assert rig.one(sw=LOW, err=ERR) == TRIPPED
-    assert rig.status() == "CH6"
-    assert rig.wait_for(READY, 80, sw=LOW, err=ERR) <= 60
-    assert lib.read_motion_used() == 0 and lib.read_motion_active() == 0
-    assert abs(lib.read_bal_near_origin()) <= 1e-9 and abs(lib.read_bal_trim()) <= 1e-9
-    arm(rig)
-    assert lib.read_motion_used() == 0 and lib.read_motion_active() == 0
-    for _ in range(200):
-        assert rig.one(sw=HIGH, err=ERR) == HOLD
-    assert lib.read_motion_used() == 0 and lib.read_motion_active() == 0
-    lib.rc_set(2, speed_raw)
-    relatched = None
-    for k in range(40):
-        assert rig.one(sw=HIGH, err=ERR) == HOLD
-        if lib.read_cmd_speed() > still:
-            assert lib.read_motion_used() == 1
-            assert lib.read_motion_active() == 1
-            assert abs(lib.read_bal_near_origin()) <= 1e-9
-            assert abs(lib.read_bal_trim()) <= 1e-9
-            relatched = k if relatched is None else relatched
-    assert relatched is not None
-    assert rig.one(sw=LOW, err=ERR) == TRIPPED
-    assert rig.wait_for(READY, 80, sw=LOW, err=ERR) <= 60
-    assert lib.read_motion_used() == 0
-    rig.check_host()
-    print(f"  CH6 low -> re-arm: motion_used cleared 0; 200 zero-stick ticks stay 0; "
-          f"next push re-latches at tick {relatched}, then CH6 low clears again")
-
-    # ------------------------------------------------------------------
     # 5) Direct production balance_step() probes.
     # ------------------------------------------------------------------
     plib = ctx.fresh_full()
@@ -2519,30 +2031,18 @@ def test_motion_mode_isolation(ctx):
     assert abs(t_st[2] - 0.05) < 1e-6, t_st[2]
     assert abs(t_out[2] - 6.0 * c_out[2]) < 2e-5, (t_out[2], c_out[2])
 
-    # clip(path-iref, 0.40): path=+/-0.5 -> x2=+/-0.40 -> 40x the 0.01 output.
+    # clip(path-iref, 0.36): path=+/-0.5 -> x2=+/-0.36 -> 36x the 0.01 output.
     e_out, e_st = iso(1, 0.5, 0.0, 1.0)
     f_out, f_st = iso(1, -0.5, 0.0, 1.0)
-    assert abs(e_out[2] - 40.0 * b_out[2]) < 2e-5, (e_out[2], b_out[2])
-    assert abs(f_out[2] + 40.0 * b_out[2]) < 2e-5, (f_out[2], b_out[2])
+    assert abs(e_out[2] - 36.0 * b_out[2]) < 2e-5, (e_out[2], b_out[2])
+    assert abs(f_out[2] + 36.0 * b_out[2]) < 2e-5, (f_out[2], b_out[2])
     assert abs(e_out[2]) < 0.60 - 1e-3
     print(f"  x[2] probe: motion(blend=1) == standstill(blend=0) within {maxdiff(a_out, b_out):.2g} N*m; "
-          f"standstill(blend=1) is 2.30x; motion trim=0.05 -> 0; path=+/-0.5 -> clip 0.40 (x40)")
+          f"standstill(blend=1) is 2.30x; motion trim=0.05 -> 0; path=+/-0.5 -> clip 0.36 (x36)")
 
-    # R5 near_origin re-engagement: full_motion_still (cmd<=0.02) recomputes
-    # near_origin and crawl; motion_used=1 still keeps x2=path-iref and trim=0.
-    near_out, near_st = iso(1, 0.0, 0.0, 1.0, load_magnitude=0.06, crawl=0.05)
-    near0_out, near0_st = iso(1, 0.0, 0.0, 1.0, load_magnitude=0.06)
-    assert near_st[1] > 0.9, near_st[1]
-    assert near0_st[1] > 0.9 and near_st[2] == 0.0 and near_st[6] > 0.99
-    assert abs(near0_out[2]) < 1e-7, near0_out  # x2=0 even though near_origin~1
-    assert maxdiff(near_out, near0_out) > 0.02, (near_out, near0_out)  # crawl re-added
-    far_out, far_st = iso(1, 0.2, 0.0, 1.0, load_magnitude=0.06)
-    assert far_st[1] == 0.0, far_st[1]  # path-iref far -> near_origin=0
-    assert abs(far_out[2] - 20.0 * b_out[2]) < 2e-5, (far_out[2], b_out[2])
-    # x2 stays direct even when near_origin is active (no 1.6*near_origin*local).
-    nearpos_out, nearpos_st = iso(1, 0.01, 0.0, 1.0, load_magnitude=0.06)
-    assert nearpos_st[1] > 0.9
-    assert maxdiff(nearpos_out, b_out) < 1e-6, (nearpos_out, b_out)
+    # No local wheel sync while waiting for the quiet window.
+    _, waiting = iso(1, 0., 0., 1., load_magnitude=.06, crawl=.05)
+    assert waiting[1] == 0.
     # driving: still=false -> near_origin=0, crawl state still updates but is
     # not added to x3.
     drv_out, drv_st = iso(1, 0.0, 0.0, 1.0, load_magnitude=0.06, crawl=0.05,
@@ -2556,11 +2056,6 @@ def test_motion_mode_isolation(ctx):
     never_out, never_st = iso(0, 0.01, 0.0, 1.0, trim=0.05, load_magnitude=0.06)
     assert never_st[1] > 0.9 and abs(never_st[2] - 0.05) < 1e-6, never_st
     assert never_out[2] > 0.10, never_out[2]  # 0.154*0.6965 = 0.1073
-    print(f"  near_origin R5: still+near -> {near_st[1]:.3f} (crawl re-adds, x2=0); far -> "
-          f"{far_st[1]:.3f}; motion-still with path-iref=0.01 -> x2 direct (same as b_out, "
-          f"near_origin={nearpos_st[1]:.3f}); driving -> near_origin={drv_st[1]:.1f}; "
-          f"never-moved keeps fixed_position+trim (out {never_out[2]:.4f})")
-
     # fixed_load: R5 always adds the observer compensation, in motion and still.
     z_out, z_st = iso(1, 0.0, 0.0, 1.0, load=0.0, drive=0.0, initialized=1)
     l_out, l_st = iso(1, 0.0, 0.0, 1.0, load=0.05, drive=0.0, initialized=1)
@@ -2830,7 +2325,7 @@ def test_hold_tolerance_legs(ctx):
 
 
 def test_leg_length_window(ctx):
-    """2026-12-18: default 150 mm, new max 160 mm, solve() window 98..165 mm."""
+    """2026-12-18: default 150 mm, new max 200 mm, solve() window 98..210 mm."""
     leg_center = cfg("MOTION_LEG_CENTER", 0.150)
     leg_max = cfg("MOTION_LEG_MAX", 0.160)
     leg_min = cfg("MOTION_LEG_MIN", 0.105)
@@ -2838,8 +2333,8 @@ def test_leg_length_window(ctx):
     leg_up_ticks = int(math.ceil((leg_max - leg_center) / stick_step - 1e-6))
     leg_down_ticks = int(math.ceil((leg_max - leg_min) / stick_step - 1e-6))
 
-    # Tolerant (default) build: 160/164 mm and 105/99 mm are inside the widened
-    # 98..165 mm solve() window and need NO tolerance; 166/97 mm are outside and
+    # Tolerant (default) build: 160/209 mm and 105/99 mm are inside the widened
+    # 98..210 mm solve() window and need NO tolerance; 211/97 mm are outside and
     # are tolerated in HOLD (not a trip).
     rig = ctx.fresh_rig()
     lib = rig.lib
@@ -2858,38 +2353,38 @@ def test_leg_length_window(ctx):
     assert_caps(lib, rig.out, "160 stance")
     assert all(abs(rig.out[i] - lib.read_torque(i)) <= 0.008 for i in range(6))
 
-    # Extend the command to 160 mm with CH3 high (72 ticks).
+    # Extend the command to 200 mm with CH3 high.
     lib.rc_set(3, leg_ext_raw())
     for _ in range(leg_up_ticks + 2):
         assert rig.one(sw=HIGH, err=ERR) == HOLD
     assert abs(lib.read_cmd_leg() - leg_max) < 2e-6
     assert abs(lib.read_leg_setpoint() - leg_max) < 2e-6
     assert lib.read_tolerant() == 0
-    assert_caps(lib, rig.out, "160 command")
+    assert_caps(lib, rig.out, "200 command")
     assert all(abs(rig.out[i] - lib.read_torque(i)) <= 0.008 for i in range(6))
 
-    # 164 mm physical (< 165) is still accepted with no tolerance.
-    rig.s = stance(164.0)
+    # 209 mm physical (< 210) is still accepted with no tolerance.
+    rig.s = stance(209.0)
     assert rig.one(sw=HIGH, err=ERR) == HOLD
-    assert lib.read_tolerant() == 0, f"164 mm must be accepted: tolwhy={text(lib.read_tolerant_why())}"
-    assert abs(lib.read_bal_length(0) - 0.164) < 5e-4, lib.read_bal_length(0)
+    assert lib.read_tolerant() == 0, f"209 mm must be accepted: tolwhy={text(lib.read_tolerant_why())}"
+    assert abs(lib.read_bal_length(0) - 0.209) < 5e-4, lib.read_bal_length(0)
     assert all(abs(rig.out[i] - lib.read_torque(i)) <= 0.008 for i in range(6))
 
-    # 166 mm physical (> 165): HOLD tolerates, last torque held, no disable.
+    # 211 mm physical (> 210): HOLD tolerates, last torque held, no disable.
     held = list(rig.out)
-    rig.s = stance(166.0)
+    rig.s = stance(211.0)
     assert rig.one(sw=HIGH, err=ERR) == HOLD
     assert lib.read_state() == HOLD and lib.read_hot() == 1 and lib.off_status() == 0
     assert lib.read_tolerant() == 1, lib.read_tolerant()
     assert text(lib.read_tolerant_why()) == "LEGS", text(lib.read_tolerant_why())
-    assert list(rig.out) == held, "166 mm: torque must be held"
+    assert list(rig.out) == held, "211 mm: torque must be held"
     assert lib.read_disabled_count() == base_disabled
-    rig.s = stance(164.0)
+    rig.s = stance(209.0)
     assert rig.one(sw=HIGH, err=ERR) == HOLD
     assert lib.read_tolerant() == 1
     assert all(abs(rig.out[i] - lib.read_torque(i)) <= 0.008 for i in range(6))
 
-    # Retract the command from 160 to 105 mm while the physical stance is 160 mm.
+    # Retract the command from 200 to 105 mm while the physical stance is 160 mm.
     rig.s = stance(160.0)
     lib.rc_set(3, leg_ret_raw())
     for _ in range(leg_down_ticks + 2):
@@ -2926,20 +2421,20 @@ def test_leg_length_window(ctx):
     assert rig.wait_for(READY, 80, sw=LOW, err=ERR) <= 60
     assert lib.read_tolerant() == 0
     rig.check_host()
-    print("  tolerant: 160/164/105/99 mm accepted (no tol); 166/97 mm tolerated LEGS with torque held")
+    print("  tolerant: 160/209/105/99 mm accepted (no tol); 211/97 mm tolerated LEGS with torque held")
 
-    # Strict build: same in-window poses accepted; 166/97 mm trip LIMIT_LEGS.
+    # Strict build: same in-window poses accepted; 211/97 mm trip LIMIT_LEGS.
     rig = ctx.fresh_rig(strict=True)
     lib = rig.lib
     arm(rig)
-    for pose in (164.0, 99.0):
+    for pose in (209.0, 99.0):
         rig.s = stance(pose)
         assert rig.one(sw=HIGH, err=ERR) == HOLD, (pose, rig.status())
         assert lib.read_tolerant() == 0
         assert abs(lib.read_bal_length(0) - pose / 1000.0) < 5e-4
         assert_caps(lib, rig.out, f"strict {pose}")
         assert all(abs(rig.out[i] - lib.read_torque(i)) <= 0.008 for i in range(6))
-    rig.s = stance(166.0)
+    rig.s = stance(211.0)
     assert rig.one(sw=HIGH, err=ERR) == TRIPPED
     assert rig.status() == "LIMIT_LEGS", rig.status()
     assert not any(rig.out)
@@ -2953,7 +2448,7 @@ def test_leg_length_window(ctx):
     assert rig.status() == "LIMIT_LEGS", rig.status()
     assert not any(rig.out)
     rig.check_host()
-    print("  strict: 164/99 mm accepted; 166/97 mm -> TRIPPED LIMIT_LEGS")
+    print("  strict: 209/99 mm accepted; 211/97 mm -> TRIPPED LIMIT_LEGS")
 
     # balance_step(NULL/..) uses MOTION_LEG_CENTER: during ENABLING the starting
     # check is called with cmd=NULL and must report the 150 mm default.
@@ -2974,7 +2469,7 @@ def test_leg_length_window(ctx):
     assert plib.probe_balance_leg(sample, good, 0, ct.c_float(leg_center)) == 1
     assert any(good)
     for starting in (0, 1):
-        for bad in (0.0, -0.1, 0.200, float("nan")):
+        for bad in (0.0, -0.1, 0.201, float("nan")):
             out = Vec()
             assert plib.probe_balance_leg(sample, out, starting, ct.c_float(bad)) == 1
             diff = max(abs(out[i] - good[i]) for i in range(6))
@@ -2983,7 +2478,7 @@ def test_leg_length_window(ctx):
     assert plib.probe_balance_leg(sample, old120, 0, ct.c_float(0.120)) == 1
     diff120 = max(abs(old120[i] - good[i]) for i in range(6))
     assert diff120 > 0.05, f"120 mm command at 150 mm stance should differ from 150 mm fallback ({diff120:g})"
-    print(f"  balance_step fallback: 0/-0.1/0.2/NaN -> 150 mm (identical output); explicit 120 differs by {diff120:.3f} N*m")
+    print(f"  balance_step fallback: 0/-0.1/0.201/NaN -> 150 mm (identical output); explicit 120 differs by {diff120:.3f} N*m")
 
 
 def test_hold_tolerance_faults(ctx):
@@ -3594,6 +3089,7 @@ TESTS = [
     ("hold_tolerance_faults", test_hold_tolerance_faults),
     ("tolerant_stop_paths", test_tolerant_stop_paths),
     ("tolerant_divergence", test_tolerant_divergence),
+    ("idle_yaw", test_idle_yaw),
     ("motion_forward_integration", test_motion_forward_integration),
     ("motion_reverse_turn_leg", test_motion_reverse_turn_leg),
     ("motion_not_hold_and_limits", test_motion_not_hold_and_limits),

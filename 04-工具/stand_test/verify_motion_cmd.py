@@ -130,15 +130,15 @@ int main(void)
               fabsf(m.cmd.leg - MOTION_LEG_CENTER) < 1e-6f, "CH6 low home 150");
     }
 
-    /* Full forward (+3 m/s) after 5 s; check acceleration ramp and hard cap. */
+    /* Full forward (+3 m/s) after 9 s; check acceleration ramp and hard cap. */
     frame(&f, fwd, mid, mid);
     motion_init(&m);
     motion_update(&m, &f, 1, 1, 0.002f);
-    CHECK(fabsf(m.cmd.speed - MOTION_SPEED_ACCEL * 0.002f) < 1e-6f,
+    CHECK(fabsf(m.cmd.speed - MOTION_JERK * 0.002f * 0.002f) < 1e-6f,
           "first speed step %g", m.cmd.speed);
-    steps(&m, &f, 1, 1, 2599);   /* > 5 s; snap to target */
+    steps(&m, &f, 1, 1, 4499);   /* > 9 s; snap to target */
     CHECK(fabsf(m.cmd.speed - MOTION_SPEED_MAX) < 1e-5f,
-          "5 s full forward %g", m.cmd.speed);
+          "9 s full forward %g", m.cmd.speed);
     CHECK(m.target_speed == MOTION_SPEED_MAX, "target speed %g", m.target_speed);
     steps(&m, &f, 1, 1, 200);
     CHECK(m.cmd.speed <= MOTION_SPEED_MAX + 1e-6f, "speed capped %g", m.cmd.speed);
@@ -146,10 +146,10 @@ int main(void)
     /* Full reverse (-3 m/s). */
     frame(&f, rev, mid, mid);
     motion_init(&m);
-    steps(&m, &f, 1, 1, 3000);
+    steps(&m, &f, 1, 1, 4500);
     CHECK(fabsf(m.cmd.speed + MOTION_SPEED_MAX) < 1e-5f, "full reverse %g", m.cmd.speed);
 
-    /* Full left/right turn at rest: +1.00 rad/s at raw low, -1.00 at raw high. */
+    /* Full left/right turn at rest: +1.05 rad/s at raw low, -1.05 at raw high. */
     frame(&f, mid, lo, mid);
     motion_init(&m);
     steps(&m, &f, 1, 1, 1000);
@@ -159,10 +159,10 @@ int main(void)
     steps(&m, &f, 1, 1, 1000);
     CHECK(fabsf(m.cmd.turn + MOTION_TURN_MAX) < 1e-5f, "full right turn %g", m.cmd.turn);
 
-    /* Turn authority is speed-dependent: at 3.0 m/s it drops to 0.45 rad/s. */
+    /* Turn authority is speed-dependent: at 3.0 m/s it drops to 0.66 rad/s. */
     frame(&f, fwd, lo, mid);
     motion_init(&m);
-    steps(&m, &f, 1, 1, 3000);
+    steps(&m, &f, 1, 1, 4500);
     CHECK(fabsf(m.cmd.speed - MOTION_SPEED_MAX) < 1e-5f, "speed at turn derate %g", m.cmd.speed);
     CHECK(fabsf(m.target_turn - MOTION_TURN_MIN) < 1e-5f,
           "turn cap at 3 m/s %g", m.target_turn);
@@ -171,18 +171,78 @@ int main(void)
     CHECK(m.target_turn >= -MOTION_TURN_MAX && m.target_turn <= MOTION_TURN_MAX,
           "turn cap within global range");
 
-    /* Mid-speed point of the 150 mm envelope: 1.0 m/s -> cap 0.80 rad/s. */
+    /* During braking the measured speed can exceed both target and ramp. */
+    frame(&f, mid, lo, mid);
+    m.measured_speed = -3.30f;
+    motion_update(&m, &f, 1, 1, 0.002f);
+    CHECK(fabsf(m.target_turn - 0.60f) < 1e-5f, "lateral cap %g", m.target_turn);
+    CHECK(fabsf(m.cmd.turn - (MOTION_TURN_MIN-.002f*MOTION_TURN_ACCEL)) < 1e-5f,
+          "steering must ramp down without a step");
+
+    motion_init(&m);
+    m.cmd.speed = .020f;
+    m.measured_speed = .12f;
+    motion_update(&m, &f, 1, 1, .002f);
+    CHECK(m.cmd.speed > .018f, "braking while still rolling");
+    m.measured_speed = .015f;
+    motion_update(&m, &f, 1, 1, .002f);
+    CHECK(m.cmd.speed == 0.f, "neutral capture while steering");
+    frame(&f, fwd, mid, mid);
+    motion_update(&m, &f, 1, 1, .002f);
+    CHECK(m.cmd.speed > 0.f, "new forward demand must release the stop");
+
+    /* Hard braking is only available on neutral with feedback present.
+       Rate must reduce with lag, steering, restricted leg travel or risk. */
+    {
+        int dir, test;
+        for (dir=-1; dir<=1; dir+=2) {
+            for (test=0; test<8; ++test) {
+                float initial, delta;
+                motion_init(&m);
+                m.feedback = test != 1;
+                m.cmd.speed = dir * (test == 6 ? .8f : 2.3f);
+                m.measured_speed = m.cmd.speed + (test == 2 ? dir*.56f : 0.f);
+                if (test == 3) m.risk = 1.f;
+                if (test == 4) m.shortest = .120f;
+                if (test == 5) m.cmd.turn = 1.f;
+                if (test == 7) m.longest = .185f;
+                initial = m.cmd.speed;
+                motion_update(&m, &c, 1, 1, .002f);
+                delta = dir*(initial - m.cmd.speed);
+                if (test == 0) {
+                    CHECK(m.brake_slope && fabsf(delta-.0048f)<2e-7f, "full brake %g", delta);
+                } else {
+                    CHECK(delta>0.f && delta<=.0012002f, "brake case %d %g", test, delta);
+                }
+                frame(&f, dir>0 ? rev : fwd, mid, mid);
+                initial = m.cmd.speed;
+                motion_update(&m, &f, 1, 1, .002f);
+                CHECK(!m.brake_slope && dir*m.cmd.speed>0.f &&
+                      dir*(initial-m.cmd.speed)<=.0012002f, "reversal must clear braking");
+            }
+        }
+        motion_init(&m);
+        m.feedback = 1;
+        m.brake_slope = 3.f;
+        m.cmd.speed = m.measured_speed = MOTION_BRAKE_KNEE;
+        motion_update(&m, &c, 1, 1, .002f);
+        CHECK(fabsf(m.cmd.speed - (.25f-.002f*.06f))<1e-7f, "braking taper");
+        motion_update(&m, &c, 1, 0, .002f);
+        CHECK(!m.brake_slope && !m.feedback && m.cmd.speed==0.f, "disarm reset");
+    }
+
+    /* Mid-speed point of the 150 mm envelope: 1.0 m/s -> cap 0.89 rad/s. */
     {
         int raw_v1 = mid + db + (int)((MOTION_RAW_MAX - mid - db) * (1.0f / MOTION_SPEED_MAX));
         frame(&f, raw_v1, lo, mid);
         motion_init(&m);
-        steps(&m, &f, 1, 1, 3000);
+        steps(&m, &f, 1, 1, 4500);
         CHECK(fabsf(m.cmd.speed - 1.0f) < 0.01f, "mid-speed target %g", m.cmd.speed);
         CHECK(fabsf(m.cmd.turn - (MOTION_TURN_MAX - MOTION_TURN_DERATE)) < 0.02f,
               "turn cap at 1 m/s %g", m.cmd.turn);
     }
 
-    /* Leg range: raw high -> 145 mm, raw low -> 105 mm; slew 0.07 m/s. */
+    /* Leg range: raw high -> 200 mm, raw low -> 105 mm; slew 0.07 m/s. */
     frame(&f, mid, mid, hi);
     motion_init(&m);
     motion_update(&m, &f, 1, 1, 0.002f);
@@ -199,7 +259,7 @@ int main(void)
     /* Moving leg lower limit: 105 mm is clamped to 120 mm while driving. */
     frame(&f, fwd, mid, lo);
     motion_init(&m);
-    steps(&m, &f, 1, 1, 3000);
+    steps(&m, &f, 1, 1, 4500);
     CHECK(fabsf(m.target_leg - MOTION_LEG_MIN_MOVING) < 1e-6f,
           "moving leg target %g", m.target_leg);
     CHECK(fabsf(m.cmd.leg - MOTION_LEG_MIN_MOVING) < 1e-6f,
@@ -217,7 +277,7 @@ int main(void)
     CHECK(m.target_leg == MOTION_LEG_MIN_MOVING, "interlock extends leg target");
     steps(&m, &f, 1, 1, 250);
     CHECK(m.cmd.leg >= MOTION_LEG_MIN_MOVING - 1e-6f, "interlock leg extended %g", m.cmd.leg);
-    CHECK(fabsf(m.target_speed - MOTION_SPEED_MAX) < 1e-5f,
+    CHECK(fabsf(m.target_speed - 1.2f) < 1e-5f,
           "interlock releases speed %g", m.target_speed);
     CHECK(m.cmd.speed > 0.0f, "interlock speed ramps after leg ready");
 
@@ -225,7 +285,7 @@ int main(void)
     frame(&f, fwd, lo, hi);
     motion_init(&m);
     steps(&m, &f, 1, 1, 1000);
-    CHECK(m.cmd.speed > 1.0f && m.cmd.leg > 0.13f, "before stop");
+    CHECK(m.cmd.speed > 0.6f && m.cmd.leg > 0.13f, "before stop");
     steps(&m, &f, 1, 0, 1000);
     CHECK(m.cmd.speed == 0.0f && m.cmd.turn == 0.0f && m.cmd.leg == MOTION_LEG_CENTER,
           "run=0 rest %g %g %g", m.cmd.speed, m.cmd.turn, m.cmd.leg);
@@ -245,7 +305,7 @@ int main(void)
     /* NaN / out-of-range channel values are clamped by stick_axis. */
     frame(&f, 0, 65535, 0);
     motion_init(&m);
-    steps(&m, &f, 1, 1, 3000);
+    steps(&m, &f, 1, 1, 4500);
     CHECK(m.cmd.speed >= -MOTION_SPEED_MAX && m.cmd.speed <= MOTION_SPEED_MAX, "clamp v");
     CHECK(m.cmd.turn >= -MOTION_TURN_MAX && m.cmd.turn <= MOTION_TURN_MAX, "clamp w");
     CHECK(m.cmd.leg >= MOTION_LEG_MIN && m.cmd.leg <= MOTION_LEG_MAX, "clamp leg");
@@ -253,10 +313,10 @@ int main(void)
     /* All 11-bit endpoints are symmetric. */
     frame(&f, fwd, hi, hi);
     motion_init(&m);
-    steps(&m, &f, 1, 1, 3000);
-    CHECK(fabsf(m.cmd.speed - MOTION_SPEED_MAX) < 1e-5f, "fwd endpoint -> +max speed");
-    CHECK(fabsf(m.cmd.turn + MOTION_TURN_MIN) < 1e-5f, "raw max -> -turn cap at speed");
-    CHECK(fabsf(m.cmd.leg - MOTION_LEG_MAX) < 1e-6f, "raw max -> leg max");
+    steps(&m, &f, 1, 1, 4500);
+    CHECK(fabsf(m.cmd.speed - 1.2f) < 1e-5f, "fwd endpoint at upper height");
+    CHECK(fabsf(m.cmd.turn + (MOTION_TURN_MAX-1.2f*MOTION_TURN_DERATE)*0.65f) < 1e-5f, "raw max -> -turn cap at speed");
+    CHECK(fabsf(m.cmd.leg - MOTION_LEG_MAX_MOVING) < 1e-6f, "raw max -> leg max");
 
     if (failures == 0)
     {

@@ -13,7 +13,13 @@ typedef struct
     float target_turn;      /* rad/s, before ramp */
     float target_leg;       /* m, before ramp */
     float leg_setpoint;     /* persistent height target; CH3 moves it incrementally */
+    float accel, risk, measured_speed, shortest, longest;
+    float brake_slope; /* 1/s, selected once per stick release, zero when inactive */
+    int feedback;
 } MotionState;
+
+/* Capture the last solved pose and actual actuator headroom. */
+void motion_observe(MotionState *m, const Balance *b, const Sample *s, const float out[N]);
 
 void motion_init(MotionState *m);
 

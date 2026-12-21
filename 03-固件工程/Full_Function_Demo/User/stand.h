@@ -133,9 +133,24 @@ typedef struct {
 #ifdef FULL_DEMO
     /* Appended after the R30 prefix so offline builds can compare layouts. */
     float iref, yawref, speed_cmd, turn_cmd, leg_cmd, leg_rate;
-    /* Latched once any speed/turn command is seen in this HOLD; keeps the
-       R30 standstill-only assists off for the rest of the run. */
-    int motion_used;
+    int motion_used; /* driving or waiting to settle */
+    unsigned quiet_ticks, capture_ticks;
+    int stop_anchor; /* fixed once per translation, independent of yaw settling */
+#ifdef FIXED_R35
+    float trace_damping[2];
+#endif
+#ifdef FIXED_R36
+    float transfer_request, transfer;
+#endif
+#ifdef FIXED_R37
+    float pair_cut[2];
+#endif
+#ifdef FIXED_R38
+    float pitch_trend;
+#endif
+#ifdef FIXED_R39
+    float early_speed;
+#endif
 #endif
 } Balance;
 
@@ -176,6 +191,14 @@ typedef struct {
 #ifdef FIXED_R11
     float bias_delta; /* additive correction to the calibrated Y gyro bias */
 #endif
+#endif
+#ifdef FIXED_R40
+    float z_delta;
+#endif
+#ifdef FULL_DEMO
+    int moving;
+    unsigned gyro_only, shock_ticks;
+    float speed, speed_lp, forward_acc;
 #endif
 } ImuDiag;
 extern ImuDiag imu_diag;

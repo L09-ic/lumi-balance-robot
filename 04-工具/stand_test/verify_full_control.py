@@ -1,31 +1,6 @@
-"""Offline R30 vs FULL_DEMO control-law verification. No probe, serial or motor I/O.
-
-Builds two shared libraries from the same R30 macro set:
-  * R30       : Stand_Balance/User/balance.c  + Fixed_Balance/User/fixed_motion.h
-  * FULL_DEMO : Full_Function_Demo/User/balance.c + User/fixed_motion.h (+FULL_DEMO)
-plus a tiny C wrapper exposing balance_step() and read-only test probes.
-
-Checks:
-  A. Zero-command R30 comparison uses explicit MotionCmd{0,0,0.120,0}:
-     48 random states (leg 115..125 mm), 8 new-height states (145..153 mm) and
-     8 starting-frame states; R30 vs FULL_DEMO raw 6-channel torques and
-     internal R30 state fields.
-     A2. NULL command now defaults to leg=0.150 (MOTION_LEG_CENTER): equals
-     explicit leg=0.150, with leg force feed-forward checked at 120/150 mm.
-  B. Motion commands: iref/yawref integration, velocity weight in x[3],
-     yaw-rate turn differential, leg force (0.105..0.160 m and leg_rate),
-     saturation limits and invalid-command fallbacks (center 0.150).
-  C. R5: standstill R30 parity (near_origin/crawl/trim/assist/load), then
-     motion_used latch with x[2]=clip(path-iref,0.40), trim=0, while
-     near_origin/crawl/fixed_assist/fixed_load compensation are restored
-     (near_origin/crawl re-engage whenever the command is still; assist and
-     load are active in motion mode too).
-  D. 10 x 7 s closed-loop runs (MuJoCo plant when available, otherwise
-     deterministic multi-step sequences) under R30 zero command with explicit
-     leg=0.120.
-  E. 3.0 m/s steady state at 150 mm in R5 motion mode: x[2]=clip(path-iref,
-     0.40), no 2.3x blend/near_origin/trim; fixed_load compensation applied;
-     output caps 2.0/0.60 N m enforced.
+"""Offline control verification. Explicit 120 mm R30 compatibility checks,
+R12 motion / parking / anti-windup tests, and 10 x 7 s R41 comparison
+including both wheels after assist, synchronization and clipping.
 
 Run with the MuJoCo venv for the closed-loop section:
   .\\04-工具\\wheel_sim\\.venv\\Scripts\\python.exe -X utf8 04-工具/stand_test/verify_full_control.py
@@ -71,7 +46,7 @@ BAR = "=" * 78
 R30_LEG = 0.120
 LEG_CENTER = 0.150       # MOTION_LEG_CENTER
 LEG_MIN = 0.105          # MOTION_LEG_MIN
-LEG_MAX = 0.160          # MOTION_LEG_MAX
+LEG_MAX = 0.200          # MOTION_LEG_MAX
 
 WRAPPER = r"""
 #include "stand.h"
@@ -101,7 +76,12 @@ int wrap_step_null(Balance *b, const Sample *s, float out[N], int starting)
 #endif
 }
 
-void wrap_assist(Balance *b, const Sample *s, float out[N]) { fixed_assist(b, s, out); }
+void wrap_assist(Balance *b, const Sample *s, float out[N]) {
+    fixed_assist(b, s, out);
+#ifdef FIXED_R31
+    fixed_sync(b, s, out);
+#endif
+}
 void wrap_sent(Balance *b, const float out[N], float ramp, int clipped) { fixed_sent(b, out, ramp, clipped); }
 float wrap_position(const Balance *b) { return fixed_position(b); }
 float wrap_length(const Balance *b, int i) { return b->length[i]; }
@@ -163,7 +143,7 @@ def find_gcc():
     raise SystemExit("gcc not found; set CC or install MinGW gcc")
 
 
-def build_variant(folder, kind, gcc):
+def build_variant(folder, kind, gcc, r41=False):
     """kind: 'r30' (baseline), 'full' (FULL_DEMO), 'off' (new code without FULL_DEMO)."""
     folder.mkdir(parents=True, exist_ok=True)
     if kind == "r30":
@@ -176,6 +156,8 @@ def build_variant(folder, kind, gcc):
                      "motion_config.h"):
             shutil.copy2(USER / name, folder / name)
         defines = ["-DFULL_DEMO"] if kind == "full" else []
+    if r41:
+        defines.extend(f"-DFIXED_R{rev}" for rev in (31,32,33,35,36,37,38,39,40,41))
     (folder / "wrap.c").write_text(WRAPPER, encoding="ascii")
     exe = folder / ("lib_%s.dll" % kind)
     env = os.environ.copy()
@@ -604,14 +586,14 @@ def test_null_default(r30, full):
     raw160 = expected_outputs(o30_150, leg150, dforce=force_160 - force_r30_150)
     exp160 = clip_out(raw160)
     err160 = max_diff(o160, exp160)
-    print("leg=0.160 m at 150 mm stance: force=%.3f N (R30 0.120 baseline force=%.3f N)" %
+    print("leg=0.200 m at 150 mm stance: force=%.3f N (R30 0.120 baseline force=%.3f N)" %
           (force_160, force_r30_150))
     print("  out = " + " ".join("%+.5f" % v for v in o160) +
           "; max |FULL - closed-form| = %.3e N m" % err160)
     assert err160 < TOL_DERIVED, err160
     assert all(math.isfinite(v) for v in o160)
     assert all(abs(o160[i]) <= CAPS[i] + 1e-6 for i in range(6)), o160
-    assert abs(o160[0]) < 2.0 - 1e-3 and abs(o160[1]) < 2.0 - 1e-3, o160
+    assert o160[0] == -2.0 and o160[1] == 2.0, o160
 
 
 # ---------------------------------------------------------------------------
@@ -765,7 +747,7 @@ def test_motion_commands(r30, full):
            (outy0[5] - outy0[2]) + 2 * (yaw_full_y - yaw_zero_y)))
     assert erry < TOL_DERIVED, erry
 
-    # yaw limit: yaw=0.85 rad, turn=-1.5 -> yaw term must clamp to -0.36
+    # yaw limit: yaw=0.85 rad, turn=-1.5 -> yaw tracking error is bounded to 0.35
     c30z, cfz = r30.new_ctl(), full.new_ctl()
     c30z.set("yaw", 0.85)
     cfz.set("yaw", 0.85)
@@ -774,7 +756,7 @@ def test_motion_commands(r30, full):
     yaw_after_z = c30z.get("yaw")
     yaw_zero_z = r30_yaw_term(yaw_after_z, s[16])
     yaw_full_z = full_yaw_term(yaw_after_z, s[16], cfz.get("yawref"), -1.5)
-    assert abs(yaw_full_z + 0.36) < 1e-7 and abs(yaw_zero_z - (-0.34)) < 1e-6
+    assert abs(yaw_full_z + 0.3125) < 1e-7 and abs(yaw_zero_z - (-0.34)) < 1e-6
     rawz = expected_outputs(outz0, leg, dyaw=yaw_full_z - yaw_zero_z,
                             yaw_zero=yaw_zero_z)
     expz = clip_out(rawz)
@@ -822,8 +804,8 @@ def test_motion_commands(r30, full):
     cases = [
         ("leg=0", dict(speed=0.0, turn=0.0, leg=0.0, rate=0.0)),
         ("leg=0.100 (below 0.105 min)", dict(speed=0.0, turn=0.0, leg=0.100, rate=0.0)),
-        ("leg=0.161 (above 0.160 max)", dict(speed=0.0, turn=0.0, leg=0.161, rate=0.0)),
-        ("leg=0.200 (out of range)", dict(speed=0.0, turn=0.0, leg=0.200, rate=0.0)),
+        ("leg=0.201 (above 0.200 max)", dict(speed=0.0, turn=0.0, leg=0.201, rate=0.0)),
+        ("leg=0.210 (out of range)", dict(speed=0.0, turn=0.0, leg=0.210, rate=0.0)),
         ("NaN speed/turn/leg_rate + leg=0", dict(speed=float("nan"), turn=float("nan"),
                                                  leg=0.0, rate=float("nan"))),
     ]
@@ -941,12 +923,7 @@ def test_stationkeeping(r30, full):
     print("  -> near_origin, crawl term and trim learning all active and equal at rest;")
     print("     trim learning frozen while |speed_cmd| or |turn_cmd| > STILL threshold.")
 
-    # R5: motion_used still latches (x[2]=clip(path-iref,0.40), trim=0, no
-    # 2.3x/fixed_position), but near_origin/crawl/fixed_assist/fixed_load
-    # compensation are R30's real-hardware stabilisers and are active whenever
-    # the command is still.  After stopping away from the origin, near_origin
-    # therefore re-engages relative to path-iref while x[2]/trim stay in
-    # motion-mode form.
+    # Travel then settle at a new origin. Check the whole dwell interval.
     drive = full.new_ctl()
     move_sample = make_sample(0.120, 0.0, 0.0, 0.0,
                               wheel_vel=(1.0 / 0.034 / 2.0,) * 2)
@@ -958,82 +935,21 @@ def test_stationkeeping(r30, full):
     assert drive.get("motion_used") == 1
     snap = drive.clone()
 
-    def rel_case(offset, motion_used=1, load_mag=0.06, seed_trim=0.0):
-        c = snap.clone()
-        c.set("motion_used", motion_used)
-        c.set("path", iref_far + offset)
-        c.set("speed", 0.02)
-        c.set("settle", 1.0)
-        c.set("initialized", 0)
-        c.set("load", 0.06)
-        c.set("load_magnitude", load_mag)
-        c.set("crawl", 0.05)
-        c.set("trim", seed_trim)
-        ret, out = c.step(s, 0.0, 0.0, 0.120, 0.0, starting=0)
-        assert ret == 1
-        return c, out
-
-    near_case, near_out = rel_case(0.010)
-    near_off, near_off_out = rel_case(0.010, load_mag=0.010)
-    far_case, far_out = rel_case(0.080)
-    leg_stand, leg_stand_out = rel_case(0.010, motion_used=0)
-    trim_clear_case, trim_clear_out = rel_case(0.010, seed_trim=0.05)
-    trim_clear_case.sent(1.0, 0)  # fixed_sent must not learn trim with motion_used=1
-
-    r30_far = r30.new_ctl()
-    r30_far.set("path", path_far)
-    r30_far.set("speed", 0.02)
-    r30_far.set("settle", 1.0)
-    r30_far.set("initialized", 0)
-    r30_far.set("load", 0.06)
-    r30_far.set("load_magnitude", 0.06)
-    r30_far.set("crawl", 0.05)
-    r30_far.set("trim", 0.0)
-    retrf, out_r30_far = r30_far.step(s, 0.0, 0.0, 0.120, 0.0, starting=0)
-    assert retrf == 1
-    print("R5 after driving to path=iref=%.3f m, command back to zero (still):" % path_far)
-    print("  FULL motion_used=1, path-iref=%+.3f m: near_origin=%.6f trim=%.3e "
-          "comp=%.5f" %
-          (near_case.get("path") - near_case.get("iref"),
-           near_case.get("near_origin"), near_case.get("trim"),
-           near_case.get("compensation")))
-    print("  FULL motion_used=1, path-iref=%+.3f m, load_mag=0.010: near_origin=%.6f "
-          "comp=%.5f" %
-          (near_off.get("path") - near_off.get("iref"),
-           near_off.get("near_origin"), near_off.get("compensation")))
-    print("  FULL motion_used=1, path-iref=%+.3f m: near_origin=%.6f trim=%.3e" %
-          (far_case.get("path") - far_case.get("iref"),
-           far_case.get("near_origin"), far_case.get("trim")))
-    print("  FULL legacy motion_used=0, path-iref=%+.3f m: near_origin=%.6f "
-          "(fixed_position path; output differs %.3e N m)" %
-          (leg_stand.get("path") - leg_stand.get("iref"),
-           leg_stand.get("near_origin"), max_diff(near_out, leg_stand_out)))
-    print("  FULL motion_used=1, seeded trim=0.05 -> trim=%.3e after step+sent" %
-          trim_clear_case.get("trim"))
-    print("  R30  |path|=%.3f m: near_origin=%.6f (absolute, origin-based)" %
-          (abs(r30_far.get("path")), r30_far.get("near_origin")))
-    print("  leg-only/zero commands never latch motion_used: hi/lo/trim-zero all 0")
-    assert near_case.get("motion_used") == 1 and far_case.get("motion_used") == 1
-    assert near_case.get("near_origin") > 0.95, near_case.get("near_origin")
-    assert abs(near_off.get("near_origin")) < 1e-9
-    assert far_case.get("near_origin") < 1e-9
-    assert near_case.get("trim") < 1e-12 and far_case.get("trim") < 1e-12
-    assert abs(near_case.get("compensation") - 0.042) < 1e-4  # (0.95-0.25)*0.06
-    assert abs(near_off.get("compensation") - 0.057) < 1e-4  # 0.95*0.06
-    assert max_diff(near_out, near_off_out) > 1e-3, "near_origin/crawl had no output effect"
-    assert abs(leg_stand.get("near_origin") - 1.0) < 1e-6
-    assert leg_stand.get("motion_used") == 0
-    assert abs(trim_clear_case.get("trim")) < 1e-12
-    assert r30_far.get("near_origin") < 1e-9
-    # x[2] remains clip(path-iref,0.40) with motion_used=1: seeded trim is
-    # cleared and does not change x[2]/output.
-    assert max_diff(near_out, trim_clear_out) < 1e-9
-    # motion_used=1 still uses clip(path-iref,0.40); legacy motion_used=0 still
-    # uses fixed_position (2.3x/near_origin/trim), so the same state differs.
-    assert max_diff(near_out, leg_stand_out) > 1e-2
-    print("  -> R5: motion_used=1 keeps x[2]=clip(path-iref,0.40) and trim=0,")
-    print("     while near_origin/crawl/fixed_load comp re-engage once still;")
-    print("     legacy motion_used=0 still uses fixed_position (2.3x) for x[2].")
+    snap.set("speed", 0.0)
+    snap.set("trim", 0.05)
+    for k in range(125):
+        ret, out = snap.step(s, 0., 0., .120, 0.)
+        assert ret and snap.get("motion_used") == int(k < 124)
+        assert snap.get("trim") == 0.
+        assert abs(out[2]) < .60
+    assert abs(snap.get("path") - snap.get("iref")) < 1e-6
+    snap.set("path", snap.get("iref") + .010)
+    snap.set("load_magnitude", .06)
+    snap.step(s, 0., 0., .120, 0.)
+    assert snap.get("near_origin") > .95
+    snap.sent(1., 0)
+    assert snap.get("trim") > 0.
+    print("After 250 ms quiet: reference reset at %.3f m, trim learning resumed" % path_far)
 
     # fixed_assist: R5 keeps R30's assist active in pure standstill (parity)
     # and in motion mode (same law applied to the same out/state).
@@ -1231,14 +1147,14 @@ CLOSED_CASES = [
 
 def test_sequences(r30, full):
     print(BAR)
-    print("D. 10 x 7 s zero-command sequences (explicit leg=0.120 vs R30)")
+    print("D. 10 x 7 s zero-command sequences (explicit leg=0.120 vs R41)")
     print(BAR)
     plant = load_plant()
     results = []
     if plant is not None:
         np, plant_start, mj = plant
         print("Mode: MuJoCo closed loop (direct balance_step, explicit leg=0.120, "
-              "R30 stand.c post-chain)")
+              "R41 assist + sync + wheel caps)")
         for name, cfg in CLOSED_CASES:
             p, d = plant_start(length=0.120, pitch=cfg["pitch"] * DEG,
                                theta=cfg["theta"] * DEG, roll=cfg["roll"] * DEG)
@@ -1293,11 +1209,11 @@ def test_sequences(r30, full):
     max_end = max(max(r["end_diff"].values()) for r in results)
     max_near = max(r["max_near"] for r in results)
     print("Summary over 10 x 3500 steps:")
-    print("  max raw  |R30-FULL|      : %.3e N m" % max_raw)
-    print("  max sent |R30-FULL|      : %.3e N m" % max_sent)
+    print("  max raw  |R41-FULL|      : %.3e N m" % max_raw)
+    print("  max sent |R41-FULL|      : %.3e N m" % max_sent)
     print("  max internal field diff  : %.3e" % max_field)
     print("  max end field diff       : %.3e" % max_end)
-    print("  max near_origin (R30)    : %.6f  (max FULL %.6f)" %
+    print("  max near_origin (R41)    : %.6f  (max FULL %.6f)" %
           (max_near, max(r["max_near_f"] for r in results)))
     print("  max |load_magnitude|     : %.6f  (near_origin gate is > 0.022)" %
           max(r["max_load_mag"] for r in results))
@@ -1307,7 +1223,7 @@ def test_sequences(r30, full):
     assert max_field < TOL_FIELD, max_field
     assert max_end < TOL_FIELD, max_end
     assert max_near > 0.01, "FIXED_R30 near_origin never activated"
-    print("  -> R30 near_origin/crawl/trim/load/compensation all matched; "
+    print("  -> R41 near_origin/crawl/trim/load/compensation all matched; "
           "near_origin active in closed-loop runs.")
     return results
 
@@ -1318,8 +1234,8 @@ def test_sequences(r30, full):
 
 def test_steady_3ms(full):
     print(BAR)
-    print("E. 3.0 m/s steady state @150 mm, R5 motion mode: "
-          "x[2] = clip(path-iref, 0.40)")
+    print("E. 3.0 m/s steady state @150 mm, R12 motion mode: "
+          "x[2] = clip(path-iref, 0.36)")
     print(BAR)
     s0 = upright_sample(LEG_CENTER)
     c = full.new_ctl()
@@ -1378,7 +1294,7 @@ def test_steady_3ms(full):
         ret, out = cc.step(ss, 3.0, 0.0, LEG_CENTER, 0.0, starting=0)
         assert ret == 1
         err = cc.get("path") - cc.get("iref")
-        x2 = max(-0.40, min(0.40, err))
+        x2 = max(-0.36, min(0.36, err))
         near = cc.get("near_origin")
         speed = cc.get("speed")
         comp = cc.get("compensation")
@@ -1387,7 +1303,7 @@ def test_steady_3ms(full):
         assert cc.get("motion_used") == 1
         assert abs(near) < 1e-9
         assert abs(cc.get("trim")) < 1e-12
-        assert abs(err - off) < 1e-3, (off, err)
+        assert abs(err - max(-.36,min(.36,off))) < 1e-3, (off, err)
         assert err_out < TOL_DERIVED, (off, err_out, out, exp)
         runs[off] = dict(out=out, err=err, x2=x2, near=near, trim=cc.get("trim"),
                          exp=exp, err_out=err_out, comp=comp,
@@ -1397,14 +1313,14 @@ def test_steady_3ms(full):
               "max |FULL - closed-form| = %.2e" %
               (err, x2, " ".join("%+.4f" % v for v in out), err_out))
 
-    # Motion mode uses x[2]=clip(path-iref, 0.40): +-0.30 stays +-0.30, while
-    # +-0.50 and +-1.00 both clip to +-0.40 and give identical outputs.
-    assert abs(runs[-1.0]["x2"] + 0.40) < 1e-9
-    assert abs(runs[-0.50]["x2"] + 0.40) < 1e-9
+    # Motion mode uses x[2]=clip(path-iref, 0.36): +-0.30 stays +-0.30, while
+    # +-0.50 and +-1.00 both clip to +-0.36 and give identical outputs.
+    assert abs(runs[-1.0]["x2"] + 0.36) < 1e-6
+    assert abs(runs[-0.50]["x2"] + 0.36) < 1e-6
     assert abs(runs[-0.30]["x2"] + 0.30) < 1e-6
     assert abs(runs[-0.15]["x2"] + 0.15) < 1e-6
-    assert abs(runs[1.0]["x2"] - 0.40) < 1e-9
-    assert abs(runs[0.50]["x2"] - 0.40) < 1e-9
+    assert abs(runs[1.0]["x2"] - 0.36) < 1e-6
+    assert abs(runs[0.50]["x2"] - 0.36) < 1e-6
     assert abs(runs[0.30]["x2"] - 0.30) < 1e-6
     assert abs(runs[0.15]["x2"] - 0.15) < 1e-6
     assert max_diff(runs[-1.0]["out"], runs[-0.50]["out"]) < 1e-6
@@ -1414,7 +1330,7 @@ def test_steady_3ms(full):
     print("  error +0.50 vs +1.00 -> identical outputs (max diff %.2e N m)" %
           max_diff(runs[1.0]["out"], runs[0.50]["out"]))
     print("  note: +-0.30 gives x[2]=+-0.30 (not clipped); saturation starts "
-          "beyond |path-iref|=0.40.")
+          "beyond |path-iref|=0.36.")
 
     # Output deltas must follow the LQR position row only (all other x and
     # fixed_load compensation identical across these clones).
@@ -1475,7 +1391,7 @@ def test_steady_3ms(full):
           (cL_.get("load"), compL, oL_[2] - o0_[2], dcomp))
 
     # Perturbed steady cruise: pitch +5.7 deg pushes the wheel demand above
-    # 0.60 N m while x[2] is clipped at +0.40 m (path-iref=+1.00 m).
+    # 0.60 N m while x[2] is clipped at +0.36 m (path-iref=+1.00 m).
     pert = list(ss)
     pert[12] = 0.10  # pitch (rad)
     cp = base.clone()
@@ -1484,8 +1400,8 @@ def test_steady_3ms(full):
     retp, outp = cp.step(pert, 3.0, 0.0, LEG_CENTER, 0.0, starting=0)
     assert retp == 1
     err_p = cp.get("path") - cp.get("iref")
-    x2_p = max(-0.40, min(0.40, err_p))
-    assert abs(x2_p - 0.40) < 1e-7
+    x2_p = max(-0.36, min(0.36, err_p))
+    assert abs(x2_p - 0.36) < 1e-7
     assert cp.get("motion_used") == 1
     assert abs(cp.get("near_origin")) < 1e-9
     assert abs(cp.get("trim")) < 1e-12
@@ -1501,8 +1417,8 @@ def test_steady_3ms(full):
     print("  x[2]=%+.4f m; outputs [%s]; max |FULL - closed-form| = %.2e N m" %
           (x2_p, " ".join("%+.4f" % v for v in outp), err_p_out))
     print("  -> wheel outputs still capped at +0.60 N m; joints within 2.0 N m.")
-    print("  -> R5 motion mode: x[2]=clip(path-iref, 0.40), no 2.3x/near_origin/trim;")
-    print("     fixed_load compensation applied (comp=%+.5f), saturates at |err|>0.40." %
+    print("  -> R12 motion mode: x[2]=clip(path-iref, 0.36), no 2.3x/near_origin/trim;")
+    print("     fixed_load compensation applied (comp=%+.5f), saturates at |err|>0.36." %
           comp_p)
 
 
@@ -1552,7 +1468,10 @@ def main():
         print()
         test_stationkeeping(r30, full)
         print()
-        test_sequences(r30, full)
+        ref41 = Lib(build_variant(folder / "ref41", "r30", gcc, True), False, "ref41")
+        full41 = Lib(build_variant(folder / "full41", "full", gcc, True), True, "full41")
+        libs.extend([ref41, full41])
+        test_sequences(ref41, full41)
         print()
         test_steady_3ms(full)
         print()

@@ -56,15 +56,8 @@
  * probe_balance_leg() is a test-only direct balance_step() entry used to check
  * that a NULL/invalid/NaN leg command falls back to MOTION_LEG_CENTER.
  *
- * R3.1 -> R4 -> R5 motion-mode tests (2026-12-18 late): read_motion_used()/
- * read_motion_active() expose Balance.motion_used / full_motion_active().
- * probe_balance_iso() runs one production balance_step() from a controlled
- * Balance (path/settle/trim/load/load_magnitude/crawl/speed_cmd preset) to
- * verify R5: x[2]=clip(path-iref,0.40) and trim=0 while motion_used or moving;
- * near_origin/crawl only when full_motion_still; fixed_load compensation is
- * ALWAYS added; never-moved standstill still uses fixed_position/trim.
- * probe_fixed_assist() runs fixed_assist() with a sentinel state and verifies
- * R5 keeps it active (no reset/early return) in motion mode.
+ * R12: the probes expose motion/settling state, position and yaw
+ * references, stationary compensation, and drive torque after assistance.
  *
  * Other injected controls:
  *   sw        CH6 raw value: 192 low, 992 middle, 1792 high
@@ -253,9 +246,46 @@ ImuDiag imu_diag;
 int imu_init(void) { return 1; }
 int imu_calibrate(void) { return 1; }
 void imu_bias(float out[3]) { out[0] = out[1] = out[2] = 0.f; }
+#ifdef FIXED_R40
+static int inject_idle_z;
+void set_idle_z(float z)
+{
+    inject_idle_z = 1;
+    imu_diag.acc[2] = 1.f;
+    imu_diag.gyro[2] = z;
+}
+float read_idle_z(void) { return imu_diag.z_delta; }
+#endif
+/* Optional closed loop through the production attitude estimator. */
+#include "attitude_filter.h"
+static int use_filter;
+static float filter_pitch, filter_roll;
+void inject_acc(float x, float y, float z)
+{
+    use_filter=1;
+    imu_diag.acc[0]=x; imu_diag.acc[1]=y; imu_diag.acc[2]=z;
+}
+float estimated_roll(void) { return filter_roll; }
+float estimated_pitch(void) { return filter_pitch; }
 int imu_sample(Attitude *a)
 {
     *a = h_input->imu;
+#ifdef FIXED_R40
+    if (inject_idle_z) a->wz += imu_diag.gyro[2] - imu_diag.z_delta;
+#endif
+    if (use_filter && state==HOLD) {
+        float *g=imu_diag.acc;
+        float g2=g[0]*g[0]+g[1]*g[1]+g[2]*g[2];
+        if (attitude_accel_check(g2,g[2],filter_pitch,filter_roll)!=IMU_OK) return 0;
+        a->pitch=filter_pitch;
+        a->roll=filter_roll;
+        attitude_update(a,g,g2);
+        filter_pitch=a->pitch;
+        filter_roll=a->roll;
+    } else {
+        filter_pitch=a->pitch;
+        filter_roll=a->roll;
+    }
     if (h_fault == 5) imu_diag.fault = IMU_STALE;
     return h_fault != 5;
 }
@@ -616,6 +646,8 @@ int probe_balance_iso(const float *in, float *out, float *state,
     memset(&b, 0, sizeof(b));
     memset(&c, 0, sizeof(c));
     b.motion_used = motion_used;
+    /* The probe supplies the captured reference during the quiet window. */
+    b.stop_anchor = motion_used && speed_cmd == 0.f;
     b.path = path;
     b.iref = iref;
     b.settle = settle;

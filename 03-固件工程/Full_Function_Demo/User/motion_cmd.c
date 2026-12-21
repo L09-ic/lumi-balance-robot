@@ -57,6 +57,10 @@ static float stick_axis(uint16_t raw, int reverse, int positive_low)
 void motion_init(MotionState *m)
 {
     if (m == NULL) return;
+    m->accel = m->risk = m->measured_speed = 0.f;
+    m->feedback = 0;
+    m->brake_slope = 0.f;
+    m->shortest = m->longest = MOTION_LEG_CENTER;
     m->cmd.speed = 0.0f;
     m->cmd.turn = 0.0f;
     m->cmd.leg = MOTION_LEG_CENTER;
@@ -67,6 +71,92 @@ void motion_init(MotionState *m)
     m->leg_setpoint = MOTION_LEG_CENTER;
 }
 
+/* Use the worst signal, with fast attack and ~250 ms recovery. A brief
+ * one-wheel impact should not immediately reapply full throttle. */
+void motion_observe(MotionState *m, const Balance *b, const Sample *s, const float out[N])
+{
+    float risk = (fabsf(s->imu.pitch)/DEG - 4.f)/5.f;
+    int i;
+    m->feedback = 1;
+    m->measured_speed = b->speed;
+    m->shortest = fminf(b->length[0], b->length[1]);
+    m->longest = fmaxf(b->length[0], b->length[1]);
+    risk = fmaxf(risk, (fabsf(s->imu.roll)/DEG - 2.f)/4.f);
+    risk = fmaxf(risk, (fabsf(s->imu.wy) - 0.45f)/0.75f);
+    risk = fmaxf(risk, (fabsf(s->imu.wx) - 0.45f)/0.75f);
+    risk = fmaxf(risk, (m->longest - m->shortest - 0.006f)/0.012f);
+    for (i=0; i<N; ++i) {
+        float q, margin;
+        if (i%3 == 2) continue;
+        q = fabsf(s->pos[i])/DEG;
+        margin = fminf(q - 27.5f, 83.5f - q);
+        risk = fmaxf(risk, (6.f - margin)/5.f);
+        risk = fmaxf(risk, (fabsf(out[i])/JOINT_CAP - 0.85f)/0.15f);
+    }
+    m->risk = fmaxf(m->risk*0.992f, clampf(risk, 0.f, 1.f));
+}
+
+/* Limit the increase of acceleration. A release or reversal never adds
+ * speed in the old direction. Cross zero before starting the opposite ramp. */
+static float drive_step(MotionState *m, float target, float dt, int neutral)
+{
+    float v = m->cmd.speed;
+    float lag = fabsf(v - m->measured_speed);
+    float authority = 1.f - m->risk;
+    float rate;
+    int reverse = v*target<0.f;
+    if (!neutral || !m->feedback || v==0.f) m->brake_slope=0.f;
+    else if (m->brake_slope==0.f && fabsf(v)>=MOTION_BRAKE_ENTRY) {
+        /* A short run can end while the chassis is still leaning forward.
+           Ease off the brake earlier on such releases. */
+        m->brake_slope=2.f+clampf((fabsf(v)-1.8f)/0.6f,0.f,1.f);
+    }
+    /* Only settle a released stick. A real reversal still ramps through
+       zero, and a rolling vehicle must finish braking first. */
+    if (target==0.f && fabsf(v)<MOTION_STOP_CMD &&
+        fabsf(m->measured_speed)<MOTION_STOP_SPEED) {
+        m->accel=0.f;
+        m->brake_slope=0.f;
+        return 0.f;
+    }
+    if (reverse) {
+        /* A live counter-command must cross zero, but should not wait for
+           the neutral parking taper. Keep normal braking while rolling. */
+        if (m->feedback && fabsf(v)<.35f && fabsf(m->measured_speed)<.30f) {
+            float next=approach(v,0.f,0.60f+1.20f*authority,dt);
+            m->accel=next==0.f ? 0.28f*authority : 0.f;
+            return next;
+        }
+        target=0.f;
+    }
+    if (fabsf(target) <= fabsf(v)) {
+        m->accel = 0.f;
+        rate = MOTION_SPEED_ACCEL*(0.6f+0.4f*authority);
+        if (m->brake_slope>0.f) {
+            /* Allow the wheels to move ahead to establish a braking lean.
+               Reduce the extra demand if the plant falls behind, the legs
+               approach either end of travel or steering needs traction. */
+            float room=clampf((MOTION_BRAKE_LAG-lag)/0.17f,0.f,1.f);
+            float height=fminf((m->shortest-0.127f)/0.022f,
+                               (0.184f-m->longest)/0.031f);
+            float turn=clampf(1.f-fabsf(m->cmd.turn),0.f,1.f);
+            float extra=room*authority*clampf(height,0.f,1.f)*turn;
+            /* Leave time to recover the leg angle before the final stop.
+               The ordinary zero-target easing still applies below this. */
+            float soft=MOTION_BRAKE_MIN_RATE+m->brake_slope*fabsf(fabsf(v)-MOTION_BRAKE_KNEE);
+            rate=fminf(soft,rate+(MOTION_BRAKE_MAX-rate)*extra);
+        }
+    } else {
+        if (m->feedback)
+            authority *= clampf((MOTION_TRACK_LAG-lag)/0.12f, 0.f, 1.f);
+        m->accel = fminf(m->accel + MOTION_JERK*dt, MOTION_DRIVE_ACCEL*authority);
+        rate = m->accel;
+    }
+    /* Ease into the target so the balance loop has time to catch up. */
+    rate = fminf(rate, fmaxf(0.035f, 3.f*fabsf(target-v)));
+    return approach(v, target, rate, dt);
+}
+
 void motion_update(MotionState *m, const sbus_frame_t *frame, int valid, int run, float dt)
 {
     float target_speed = 0.0f;
@@ -75,15 +165,19 @@ void motion_update(MotionState *m, const sbus_frame_t *frame, int valid, int run
     float old_leg;
     float turn_cap;
     float speed_for_turn;
-    float leg_min;
+    float leg_min, leg_max, edge = 0.f;
     float leg_axis = 0.0f;
-    int move_requested;
+    int move_requested, neutral;
     int moving;
 
     if (m == NULL) return;
     if (!(dt > 0.0f)) dt = 0.002f;
+    if (!run) {
+        motion_init(m);
+        return;
+    }
 
-    if (run && valid && frame != NULL)
+    if (valid && frame != NULL)
     {
         target_speed = stick_axis(frame->ch[MOTION_CH_SPEED - 1U],
                                   MOTION_SPEED_REVERSE, 1) * MOTION_SPEED_MAX;
@@ -98,55 +192,63 @@ void motion_update(MotionState *m, const sbus_frame_t *frame, int valid, int run
         m->leg_setpoint = clampf(m->leg_setpoint, MOTION_LEG_MIN, MOTION_LEG_MAX);
         target_leg = m->leg_setpoint;
     }
-    else if (run && !valid)
-    {
-        /* Link lost while moving: stop translation/rotation immediately,
-         * but hold the current leg length until the arm state machine stops
-         * the drives (it treats SBUS loss as a trip). */
-        target_leg = m->cmd.leg;
-    }
     else
     {
-        /* Not HOLD: CH6 low / idle returns the persistent height to 150 mm. */
-        m->leg_setpoint = MOTION_LEG_CENTER;
-        target_leg = MOTION_LEG_CENTER;
+        target_leg = m->cmd.leg;
+        m->leg_setpoint = target_leg;
     }
 
-    /* A motion request (stick outside the deadband, or an existing ramped
-     * command that has not decayed yet) requires the 120 mm moving floor:
-     * MuJoCo shows 105..116 mm can hit a hip stop during 0.6 m/s^2
-     * acceleration/braking.  At rest the full 105..160 mm range is allowed. */
-    move_requested = (fabsf(target_speed) > MOTION_STILL_SPEED) ||
-                     (fabsf(target_turn) > MOTION_STILL_TURN);
-    moving = move_requested ||
-             (fabsf(m->cmd.speed) > MOTION_STILL_SPEED) ||
-             (fabsf(m->cmd.turn) > MOTION_STILL_TURN);
+    neutral = valid && frame != NULL && target_speed==0.f;
+    move_requested = target_speed != 0.f || target_turn != 0.f;
+    moving = move_requested || m->cmd.speed != 0.f || m->cmd.turn != 0.f ||
+             fabsf(m->measured_speed) > 0.08f;
     leg_min = moving ? MOTION_LEG_MIN_MOVING : MOTION_LEG_MIN;
-    target_leg = clampf(target_leg, leg_min, MOTION_LEG_MAX);
-    /* Keep the persistent height consistent with the effective moving
-     * floor: raising it from 105 to 120 to start driving must stay at 120
-     * after stopping, not spring back down when the sticks centre. */
-    if (run && valid && frame != NULL && target_leg != m->leg_setpoint)
-        m->leg_setpoint = target_leg;
+    leg_max = moving ? MOTION_LEG_MAX_MOVING : MOTION_LEG_MAX;
+    target_leg = clampf(target_leg, leg_min, leg_max);
+    m->leg_setpoint = target_leg;
 
-    /* Turn authority is reduced with speed (0.80 at rest, 0.50 at 3 m/s).
-     * Use the larger of the requested and already-ramped speed so a turn
+    /* At the ends of travel leave room for balance corrections. Reduce
+       requested speed and yaw on uneven ground, keep braking available. */
+    if (moving) {
+        const float inner_min = MOTION_LEG_MIN_MOVING + MOTION_LEG_EDGE;
+        const float inner_max = MOTION_LEG_MAX_MOVING - MOTION_LEG_EDGE;
+        float cap;
+        float lo = fminf(target_leg, m->cmd.leg);
+        float hi = fmaxf(target_leg, m->cmd.leg);
+        edge = clampf(fmaxf((inner_min-lo)/MOTION_LEG_EDGE, (hi-inner_max)/MOTION_LEG_EDGE), 0.f, 1.f);
+        cap = MOTION_SPEED_MAX - (MOTION_SPEED_MAX-MOTION_EDGE_SPEED)*edge;
+        /* Brake before moving into the last 10 mm. Releasing CH3 while
+           waiting cancels the deferred travel at the current height. */
+        if (fmaxf(fabsf(m->cmd.speed),fabsf(m->measured_speed))>MOTION_EDGE_ENTRY) {
+            target_leg = clampf(target_leg, inner_min, inner_max);
+            if (leg_axis==0.f) m->leg_setpoint = target_leg;
+        }
+        cap *= 1.f - m->risk;
+        target_speed = clampf(target_speed, -cap, cap);
+    }
+    /* Turn authority is reduced with speed (1.05 at rest, 0.66 at 3 m/s).
+     * Use the larger of the requested, ramped and measured speeds so a turn
      * command during deceleration does not get the low-speed allowance. */
     speed_for_turn = fmaxf(fabsf(target_speed), fabsf(m->cmd.speed));
+    speed_for_turn = fmaxf(speed_for_turn, fabsf(m->measured_speed));
     turn_cap = MOTION_TURN_MAX - MOTION_TURN_DERATE * speed_for_turn;
     turn_cap = clampf(turn_cap, MOTION_TURN_MIN, MOTION_TURN_MAX);
 
     target_speed = clampf(target_speed, -MOTION_SPEED_MAX, MOTION_SPEED_MAX);
+    if (speed_for_turn > 0.f)
+        turn_cap = fminf(turn_cap, MOTION_LATERAL_MAX/speed_for_turn);
+    turn_cap *= (1.f - m->risk)*(1.f - 0.35f*edge);
     target_turn = clampf(target_turn, -turn_cap, turn_cap);
 
-    /* Interlock: never accelerate or turn while the leg is below the moving
-     * minimum.  Extend the leg first (0.07 m/s); speed/turn targets stay 0
-     * until the leg reaches 120 mm. */
-    if (move_requested && m->cmd.leg < MOTION_LEG_MIN_MOVING - 1e-4f)
+    /* Never start from a stationary-only height. In motion a single
+       compressed leg is handled by the risk ramp, not a command reset. */
+    if (move_requested && m->cmd.speed==0.f && m->cmd.turn==0.f &&
+        (m->cmd.leg < MOTION_LEG_MIN_MOVING || m->cmd.leg > MOTION_LEG_MAX_MOVING ||
+         m->shortest < MOTION_LEG_MIN_MOVING-0.002f ||
+         m->longest > MOTION_LEG_MAX_MOVING+0.002f))
     {
-        target_speed = 0.0f;
-        target_turn = 0.0f;
-        target_leg = MOTION_LEG_MIN_MOVING;
+        target_speed = 0.f;
+        target_turn = 0.f;
     }
 
     m->target_speed = target_speed;
@@ -154,7 +256,7 @@ void motion_update(MotionState *m, const sbus_frame_t *frame, int valid, int run
     m->target_leg = target_leg;
 
     old_leg = m->cmd.leg;
-    m->cmd.speed = approach(m->cmd.speed, target_speed, MOTION_SPEED_ACCEL, dt);
+    m->cmd.speed = drive_step(m, target_speed, dt, neutral);
     m->cmd.turn = approach(m->cmd.turn, target_turn, MOTION_TURN_ACCEL, dt);
     m->cmd.leg = approach(m->cmd.leg, target_leg, MOTION_LEG_RATE, dt);
     m->cmd.leg_rate = (m->cmd.leg - old_leg) / dt;

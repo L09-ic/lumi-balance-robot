@@ -4,22 +4,10 @@
 #include <math.h>
 
 #ifdef FULL_DEMO
-/* FULL_DEMO: true while the speed/turn command is inside the still window. */
-static inline int full_motion_still(const Balance *b)
-{
-    return fabsf(b->speed_cmd)<=MOTION_STILL_SPEED &&
-           fabsf(b->turn_cmd)<=MOTION_STILL_TURN;
-}
-
-/* Any motion command seen in this HOLD (latched), or one currently ramping.
- * R5 uses this only to keep the POSITION path on the live form:
- *   x[2]=clip(path-iref, 0.40) and trim=0 (no R28 2.3x/near_origin/trim),
- * so the car is not pulled back to an old reference.  R30's real-hardware
- * stabilisers (fixed_load, fixed_assist, and near_origin/crawl when still)
- * remain active: removing them in R4 made the robot flip immediately. */
+/* Driving and settling both use the moving reference. */
 static inline int full_motion_active(const Balance *b)
 {
-    return b->motion_used || !full_motion_still(b);
+    return b->motion_used || b->speed_cmd!=0.f || b->turn_cmd!=0.f;
 }
 #endif
 
@@ -83,7 +71,11 @@ static inline float fixed_load(Balance *b,float omega,float l,float rate)
     b->momentum=momentum;
 #ifdef FIXED_R30
     /* Reduce load feedback only during fine corrections. */
+#ifdef FIXED_R32
+    b->compensation=(0.95f-0.38f*b->near_origin)*b->load;
+#else
     b->compensation=(0.95f-0.25f*b->near_origin)*b->load;
+#endif
 #elif defined(FIXED_R11)
     b->compensation=0.95f*b->load;
 #else
@@ -169,6 +161,10 @@ static inline void fixed_assist(Balance *b,const Sample *s,float out[N])
 {
     float slow[2],dir[2],base[2],want[2];
     int i;
+#ifdef FIXED_R38
+    /* 2 ms tick, ~39 ms time constant. Update once for both wheels. */
+    b->pitch_trend+=0.05f*(s->imu.wy-b->pitch_trend);
+#endif
     for (i=0;i<2;i++) {
         int w=3*i+2;
         b->request[i]+=0.18f*(out[w]-b->request[i]);
@@ -191,10 +187,37 @@ static inline void fixed_assist(Balance *b,const Sample *s,float out[N])
             single=R20_STALL_BOOST*assist_fraction((b->slow_speed[o]-0.45f)/0.55f)
                 *assist_fraction((base[i]-0.055f)/0.095f)
                 *assist_fraction((base[o]-0.04f)/0.055f);
+#ifdef FIXED_R37
+        /* Counterfactual one-tick increment, using this tick's same state. */
+        {
+            float old=dir[i]*(want[i]+slow[i]*(pair+single))-b->assist[i];
+            if (old>0.030f) old=0.030f;
+            if (old< -0.030f) old=-0.030f;
+            b->pair_cut[i]=old;
+        }
+        /* Reduce the common target only in the rising part of the pair
+           boost. The external slow[i] makes the factor symmetric. Both
+           the 35 mNm onset and 100 mNm full boost remain unchanged. */
+        if (dir[i]==dir[o]) {
+            float hi=base[i]>base[o]?base[i]:base[o];
+            float lo=base[i]<base[o]?base[i]:base[o];
+            float weight=b->near_origin*assist_fraction((0.150f-hi)/0.050f);
+            float rising=assist_fraction((lo-0.035f)/0.065f);
+#ifdef FIXED_R38
+            /* Fade out only the R37 reduction as pitch builds in the
+               requested direction. Wheel motion still removes pair boost. */
+            weight*=assist_fraction((0.030f-dir[i]*b->pitch_trend)/0.024f);
+#endif
+            pair-=slow[o]*weight*0.080f*rising*(1.f-rising);
+        }
+#endif
         target=dir[i]*(want[i]+slow[i]*(pair+single));
         delta=target-b->assist[i];
         if (delta>0.030f) delta=0.030f;
         if (delta< -0.030f) delta=-0.030f;
+#ifdef FIXED_R37
+        b->pair_cut[i]-=delta;
+#endif
         b->assist[i]+=delta;
         /* Wash out steady wheel speed. Dampen rapid hub motion only,
            with a bounded correction and no delay in the LQR path. */
@@ -211,9 +234,86 @@ static inline void fixed_assist(Balance *b,const Sample *s,float out[N])
                off its own damping. Do not change physical torque caps. */
             damper*=1.f-0.90f*b->blend*assist_fraction((fabsf(b->speed)-0.07f)/0.13f);
 #endif
+#ifdef FIXED_R35
+            b->trace_damping[i]=-damper; /* signed contribution */
+#endif
             out[w]+=b->assist[i]-damper;
         }
     }
 }
+
+#ifdef FIXED_R31
+/* Additional differential torque after breakaway assistance. Positive
+   yaw means the right hub advances. Keep the R30 common command intact,
+   including when either hub runs out of headroom. */
+#ifdef FIXED_R32
+#define SYNC_CAP 0.080f
+#else
+#define SYNC_CAP 0.070f
+#endif
+/* R33 isolates the assist split. Keep R32 common feedback and headroom. */
+#if defined(FIXED_R32) && !defined(FIXED_R33)
+#define SYNC_ASSIST_SHARE 0.380f
+#else
+#define SYNC_ASSIST_SHARE 0.270f
+#endif
+#ifdef FIXED_R36
+/* A rolling wheel can receive part of the stationary wheel's assist
+   through the R33 split. Return a bounded amount to the lagging side.
+   Positive return value transfers torque from left to right. */
+static inline float breakaway_transfer(const Balance *b)
+{
+    float dir=b->request[0]>=0.f ? 1.f : -1.f;
+    float demand=dir*b->request[0],other=dir*b->request[1];
+    float left,right;
+    if (other<demand) demand=other;
+    if (demand<=0.020f) return 0.f;
+    left=assist_fraction((dir*b->rolling[0]-0.18f)/0.35f)
+        *assist_fraction((0.30f-b->slow_speed[1])/0.18f);
+    right=assist_fraction((dir*b->rolling[1]-0.18f)/0.35f)
+        *assist_fraction((0.30f-b->slow_speed[0])/0.18f);
+    /* Fade out if the wheel that is moving is already correcting yaw. */
+    left*=assist_fraction((0.02f-dir*(b->yaw-b->yawref))/0.020f);
+    right*=assist_fraction((0.02f+dir*(b->yaw-b->yawref))/0.020f);
+    return 0.030f*dir*assist_fraction((demand-0.020f)/0.060f)*(left-right);
+}
+#endif
+static inline float fixed_sync(Balance *b,const Sample *s,float out[N])
+{
+    float left=R13_LEFT_FWD_CAP-fabsf(out[LW]);
+    float right=R20_RIGHT_CAP-fabsf(out[RW]);
+    float room=left<right?left:right;
+    float diff;
+#ifdef FIXED_R36
+    float original;
+    b->transfer_request=b->transfer=0.f;
+#endif
+    if (room<=0.f || b->near_origin<=0.f) return 0.f;
+    if (room>SYNC_CAP) room=SYNC_CAP;
+    /* Subtract twice SYNC_ASSIST_SHARE from the differential assist fraction
+       at full weight, subject to headroom.
+       Use the filtered hub speeds to avoid reacting to gear rattle. */
+    diff=0.030f*(b->rolling[0]-b->rolling[1])-0.350f*(b->yaw-b->yawref)
+        +SYNC_ASSIST_SHARE*(b->assist[0]-b->assist[1])-0.030f*s->imu.wz;
+#ifdef FIXED_R36
+    /* Record the effective change from R35 after both clamps and weighting.
+       The overall cap still applies to the combined differential command. */
+    original=diff;
+    if (original>room) original=room;
+    if (original< -room) original=-room;
+    b->transfer_request=breakaway_transfer(b);
+    diff+=b->transfer_request;
+#endif
+    if (diff>room) diff=room;
+    if (diff< -room) diff=-room;
+    diff*=b->near_origin;
+#ifdef FIXED_R36
+    b->transfer=diff-original*b->near_origin;
+#endif
+    out[LW]-=diff;
+    out[RW]+=diff;
+    return diff;
+}
+#endif
 #endif
 #endif

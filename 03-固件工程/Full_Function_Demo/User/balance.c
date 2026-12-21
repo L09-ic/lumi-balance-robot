@@ -42,11 +42,9 @@ static int solve(Leg *r, const Sample *s, int n)
     h=sqrtf(h);
     x=(a+c)*0.5f-h*dz; z=(b+d)*0.5f+h*dx;
     l=sqrtf(x*x+z*z);
-    /* 2026-12-18: default height is 150 mm with incremental 105..160 mm
-       (solve window 98..165 mm).  Hip angle at 160 mm is still ~53 deg,
-       far from the 27.5..83.5 deg window; the old 155 mm cap was a
-       conservative R30 120 mm operating bound. */
-    if (!(l>0.098f && l<0.165f && z>0)) return 0;
+    /* Keep the start screen unchanged. In HOLD allow measured travel
+       around both CH3 endpoints, within the 92..214 mm gain fit. */
+    if (!(l>0.098f && l<0.210f && z>0)) return 0;
     g=x+e-a; i=z-b; j=x-e-c; k=z-d;
     det=g*k-i*j;
     if (!(fabsf(det)>0.0001f)) return 0;
@@ -111,7 +109,8 @@ static int check_pose(Balance *b, const Sample *s, Leg r[2], int starting, int c
             }
         }
 #ifdef FIXED_FAST
-        /* The running 98..165 mm geometry and speed envelope above already
+        if (starting && r[i].l>=0.165f) { why="LENGTH"; return 0; }
+        /* The starting geometry and speed envelope above already
            rejects unsupported or folded poses. */
 #elif defined(FIXED_DIRECT)
         /* The loaded chassis can settle to 109 mm before the hips take load.
@@ -146,6 +145,7 @@ int balance_step(Balance *b, const Sample *s, float out[N], int starting, const 
     float x[6], u[2]={0,0}, speed_fb;
     int i,n,guard=1;
 #ifdef FULL_DEMO
+    float previous_speed=b->speed_cmd;
     {
         float speed=0.f, turn=0.f, leg=MOTION_LEG_CENTER, leg_rate=0.f;
         if (cmd) {
@@ -155,15 +155,12 @@ int balance_step(Balance *b, const Sample *s, float out[N], int starting, const 
         if (!(speed==speed)) speed=0.f;
         if (!(turn==turn)) turn=0.f;
         if (!(leg_rate==leg_rate)) leg_rate=0.f;
-    /* Zero/out-of-range leg targets fall back to the default height
-       (MOTION_LEG_CENTER = 150 mm since 2026-12-18). */
+        /* Reject unsupported targets before computing the leg force. */
         if (!(leg>=MOTION_LEG_MIN && leg<=MOTION_LEG_MAX)) leg=MOTION_LEG_CENTER;
         b->speed_cmd=speed;
         b->turn_cmd=turn;
         b->leg_cmd=leg;
         b->leg_rate=leg_rate;
-        /* Latch motion mode for the rest of this HOLD run. */
-        if (!full_motion_still(b)) b->motion_used=1;
     }
 #else
     (void)cmd;
@@ -194,9 +191,58 @@ int balance_step(Balance *b, const Sample *s, float out[N], int starting, const 
         if (!(fabsf(b->yaw)<0.5f)) { why="YAW"; return 0; }
     }
 #ifdef FULL_DEMO
-    /* Reference trajectory follows the ramped command (control.py order). */
+    /* Once translation ends, capture position even if yaw is still
+       settling. Never let a moving reference follow a slow rollback. */
+    if (b->speed_cmd!=0.f) {
+        b->stop_anchor=0;
+        b->capture_ticks=0;
+    } else if (b->motion_used && !b->stop_anchor) {
+        /* Locking too early pulls the wheels back to a point before rest.
+           Bound the wait if stick-slip prevents a clean zero reading. */
+        if (fabsf(b->speed)>=MOTION_STOP_SPEED) b->capture_ticks=0;
+        else if (fabsf(b->speed)<MOTION_ANCHOR_SPEED || ++b->capture_ticks>=125U) {
+            b->stop_anchor=1;
+            b->iref=b->path;
+            b->capture_ticks=0;
+        }
+    }
+    if (b->speed_cmd!=0.f || b->turn_cmd!=0.f) {
+        if (!b->motion_used) {
+            b->stop_anchor=0;
+            b->iref=b->path-limit(fixed_position(b),MOTION_PATH_ERROR);
+            b->motion_used=1;
+        }
+        /* Bleed only the position error that would pull us back after
+           braking. Keep the speed loop and continuous cruise intact. */
+        if (fabsf(previous_speed)>fabsf(b->speed_cmd) &&
+            (b->path-b->iref)*b->speed_cmd>0.f)
+            b->iref+=0.009f*assist_fraction(1.f-fabsf(b->speed_cmd)/MOTION_BRAKE_FADE)
+                *(b->path-b->iref);
+        b->quiet_ticks=0;
+    } else if (b->motion_used) {
+        /* Let the old tracking error decay before re-anchoring. Avoid a
+           discontinuous torque change on stick release at cruising speed. */
+        if (!b->stop_anchor) b->iref+=0.006f*(b->path-b->iref);
+        b->yawref+=0.006f*(b->yaw-b->yawref);
+        if (b->stop_anchor && fabsf(b->speed)<0.075f && fabsf(a->wz)<0.36f &&
+            fabsf(a->wy)<0.20f && fabsf(a->pitch)<5.f*DEG &&
+            fabsf(a->roll)<5.f*DEG && fabsf(b->path-b->iref)<0.045f &&
+            fabsf(b->yaw-b->yawref)<0.09f) {
+            if (++b->quiet_ticks>=125U) {
+                b->motion_used=0;
+                b->yawref=b->yaw;
+                b->trim=0.f;
+            }
+        } else b->quiet_ticks=0;
+    }
     b->iref+=b->speed_cmd*DT;
     b->yawref+=b->turn_cmd*DT;
+    if (b->motion_used) {
+        if (fabsf(b->iref-b->path)>MOTION_PATH_ERROR)
+            b->iref=b->path+limit(b->iref-b->path,MOTION_PATH_ERROR);
+        if (fabsf(b->yawref-b->yaw)>MOTION_YAW_ERROR)
+            b->yawref=b->yaw+limit(b->yawref-b->yaw,MOTION_YAW_ERROR);
+    }
 #endif
     speed_fb=b->speed;
 #ifdef FIXED_R24
@@ -219,25 +265,26 @@ int balance_step(Balance *b, const Sample *s, float out[N], int starting, const 
     if (b->settle>1.f) b->settle=1.f;
     b->blend=b->settle>0.5f ? 2.f*(b->settle-0.5f) : 0.f;
 #ifdef FIXED_R30
-    /* Bias correction remains referenced to the starting point. Fade
-       the local response out on a push or a large excursion. */
+    /* Fade the local response out on a push or a large excursion. */
     b->crawl+=0.08f*(speed_fb-b->crawl);
     /* Fade out on a free-rolling drivetrain. Use a smoothed load
        magnitude, not the sign of a single noisy acceleration sample. */
     b->load_magnitude+=0.008f*(fabsf(b->load)-b->load_magnitude);
 #ifdef FULL_DEMO
-    if (full_motion_still(b)) {
+    if (!full_motion_active(b)) {
         /* Under FULL_DEMO the local window follows the current reference so
            the correction still works after stopping away from the origin. */
         b->near_origin=b->blend*assist_fraction((b->load_magnitude-0.022f)/0.030f)
             *assist_fraction((0.052f-fabsf(b->path-b->iref))/0.040f)
             *assist_fraction((0.12f-fabsf(speed_fb-b->speed_cmd))/0.07f);
         x[3]+=b->blend*limit((1.f+1.20f*b->near_origin)*b->crawl,0.06f);
+#ifdef FIXED_R39
+        b->early_speed=(assist_fraction((b->settle-0.10f)/0.30f)-b->blend)
+            *assist_fraction(((b->path-b->iref)*b->crawl)/0.001f)*limit(b->crawl,0.060f);
+        x[3]+=b->early_speed;
+#endif
     } else {
-        /* While driving, disable the R30 local near-origin/crawl
-           corrections so they cannot fight the motion command.  After the
-           stick returns to centre they re-engage (relative to path-iref);
-           R5 keeps these real-hardware stabilisers. */
+        /* No stationary wheel synchronization during an intentional turn. */
         b->near_origin=0.f;
     }
 #else
@@ -260,18 +307,12 @@ int balance_step(Balance *b, const Sample *s, float out[N], int starting, const 
 #ifdef FIXED_R28
 #ifdef FULL_DEMO
     if (!full_motion_active(b)) {
-        /* R30 standstill station-keeping: blend/near_origin/trim. */
+        /* R41 standstill station-keeping: blend/near_origin/trim. */
         x[2]=limit(fixed_position(b),FIXED_POSITION_LIMIT);
     } else {
-        /* R5: motion mode uses the same position input as the validated
-           MuJoCo live controller: x[2]=clip(path-iref, 0.40).  The R28
-           2.3x extra slope and learned trim are for standstill only; using
-           them during motion over-drove the position loop and pulled the
-           robot back toward the reference / caused walking oscillations.
-           fixed_load/fixed_assist/near_origin are restored in R5 because
-           real-hardware balance needs them (R4 removed them and flipped). */
+        /* Keep physical load and friction compensation while driving. */
         b->trim=0.f;
-        x[2]=limit(b->path-b->iref,0.40f);
+        x[2]=limit(b->path-b->iref,MOTION_PATH_ERROR);
     }
 #else
     x[2]=limit(fixed_position(b),FIXED_POSITION_LIMIT);
@@ -284,7 +325,7 @@ int balance_step(Balance *b, const Sample *s, float out[N], int starting, const 
 #endif
 #else
 #ifdef FULL_DEMO
-    x[2]=limit(b->path-b->iref,0.40f);
+    x[2]=limit(b->path-b->iref,MOTION_PATH_ERROR);
 #else
     x[2]=limit(b->path,0.40f);
 #endif
@@ -306,7 +347,14 @@ int balance_step(Balance *b, const Sample *s, float out[N], int starting, const 
 #ifdef FIXED_R10
     u[0]+=fixed_load(b,omega,l,rate);
 #endif
-    roll=limit(275*a->roll+5.5f*a->wx,15);
+    roll=275*a->roll+5.5f*a->wx;
+#ifdef FULL_DEMO
+    /* Share vertical load according to actual lateral acceleration.
+       Leave the R41 standing law and total roll force limit unchanged. */
+    if (b->motion_used)
+        roll+=limit(MOTION_ROLL_FEEDFORWARD*b->speed*a->wz,7.5f);
+#endif
+    roll=limit(roll,15);
 #ifdef FULL_DEMO
     yaw=limit(-MOTION_YAW_GAIN*(b->yaw-b->yawref)
               -MOTION_YAW_DAMP*(a->wz-b->turn_cmd),MOTION_YAW_LIMIT);

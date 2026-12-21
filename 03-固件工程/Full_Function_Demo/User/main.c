@@ -1,4 +1,4 @@
-/* DM-MC02 Full_Function_Demo: R30 balance + motion + battery/LED/SBUS/buzzer
+/* DM-MC02 Full_Function_Demo: R41 balance + motion + battery/LED/SBUS/buzzer
  * under FreeRTOS.
  *
  * Boot order (all before the scheduler):
@@ -76,7 +76,7 @@ int main(void)
     MX_FDCAN2_Init();
 
     SBUS_Start();
-    printf("\r\nFULL_FUNCTION_DEMO R11 | R30 balance + motion + ToF | FreeRTOS | CH6 arm | DMA %p\r\n",
+    printf("\r\nFULL_FUNCTION_DEMO R14 | R41 balance + motion + ToF | FreeRTOS | CH6 arm | DMA %p\r\n",
            SBUS_GetRxBuffer());
     printf("TOF: front=UART7/PE7 rear=USART10/PE2 115200 8N1; warning in all states except TRIPPED/STOP\r\n");
     if ((uint32_t)SBUS_GetRxBuffer() < 0x24000000U ||
