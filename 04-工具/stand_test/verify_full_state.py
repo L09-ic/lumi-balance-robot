@@ -1603,6 +1603,131 @@ def _motion_targets_rest(lib, tol=1e-6):
             abs(v[7] - center) <= tol and abs(v[0]) <= tol and abs(v[1]) <= tol)
 
 
+def test_impact_guards(ctx):
+    rig, lib = _enter_hold(ctx)
+    lib.inject_acc.argtypes = [F]*3
+    lib.inject_acc(0, 0, 0)
+    rig.one(HIGH)
+    assert lib.read_tolerant() == 1 and lib.read_shock_ticks() == 0
+    lib.inject_acc(0, 0, 1)
+    lib.rc_set(2, fwd_raw())
+    rig.tick(20, HIGH)
+    assert lib.read_motion_used()
+    lib.inject_acc(0, 0, 0)
+    rig.tick(55, HIGH)
+    assert lib.read_tolerant() == 1 and lib.read_shock_ticks() == 55
+    rig.one(HIGH)
+    assert lib.read_tolerant() == 2 and lib.read_shock_ticks() == 55
+    lib.inject_acc(0, 0, 1)
+    rig.one(HIGH)
+    lib.inject_acc(0, 0, 3)
+    rig.one(HIGH)
+    assert lib.read_shock_ticks() == 56
+    rig.one(HIGH, err=5)
+    assert lib.read_tolerant() == 3 and lib.read_shock_ticks() == 56
+    rig.check_host()
+
+    for sign in (1, -1):
+        rig, lib = _enter_hold(ctx)
+        lib.rc_set(2, 1255 if sign > 0 else 729)
+        for _ in range(650):
+            rig.s[8] = rig.s[11] = lib.read_cmd_speed()/.068
+            rig.one(HIGH)
+        assert lib.read_hits() == 0
+        rig.s[8] = rig.s[11] = -sign*6
+        rig.tick(3, HIGH)
+        assert lib.read_hits() == 1 and abs(rig.out[2]) > .70, list(rig.out)
+        rig.one(HIGH, err=5)
+        assert lib.read_tolerant() == 1
+        assert_caps(lib, rig.out, "stale IMU during recovery")
+        rig.s[8] = rig.s[11] = 0
+        rig.tick(130, HIGH)
+        assert_caps(lib, rig.out, "expired recovery")
+        rig.one(LOW)
+        assert_state(rig, TRIPPED)
+        rig.check_host()
+
+
+def test_drop_guards(ctx):
+    rig, lib = _enter_hold(ctx)
+    lib.inject_acc.argtypes = [F]*3
+    lib.inject_acc(0, 0, 1)
+    lib.rc_set(2, 1255)
+    for _ in range(650):
+        rig.s[8] = rig.s[11] = lib.read_cmd_speed()/.068
+        rig.one(HIGH)
+    speed = rig.s[8]
+
+    def pose(mm, rate):
+        rig.s = stance(mm)
+        rig.s[6] = rig.s[9] = -rate
+        rig.s[7] = rig.s[10] = rate
+        rig.s[8] = rig.s[11] = speed
+
+    pose(174, 3)
+    rig.one(HIGH)
+    assert lib.read_drops() == 0  # extension alone
+    lib.inject_acc(0, 0, 0)
+    rig.one(HIGH)
+    assert lib.read_drops() == 1
+    pose(180, 0)
+    rig.tick(124, HIGH)
+    assert lib.read_shock_ticks() == 125 and not lib.read_tolerant()
+    rig.one(HIGH)
+    assert lib.read_tolerant() == 1 and lib.read_shock_ticks() == 125
+    lib.inject_acc(0, 0, 1)
+    pose(142, -6)
+    rig.one(HIGH)
+    assert 2. < max(abs(rig.out[i]) for i in (0, 1, 3, 4)) <= 5.2
+    rig.one(HIGH, err=5)
+    assert lib.read_tolerant() == 2
+    assert_caps(lib, rig.out, "stale IMU after touchdown")
+    rig.tick(50, HIGH)
+    assert_caps(lib, rig.out, "expired landing")
+    rig.check_host()
+
+
+def test_diagonal_guards(ctx):
+    for lead in (0, 3):
+        rig, lib = _enter_hold(ctx)
+        lib.inject_acc.argtypes = [F]*3
+        lib.inject_acc(0, 0, 1)
+        lib.rc_set(2, 1255)
+        for _ in range(1500):
+            rig.s[8] = rig.s[11] = lib.read_cmd_speed()/.068
+            rig.one(HIGH)
+        speed = rig.s[8]
+
+        def extend(mm):
+            rig.s = stance()
+            leg = stance(mm)
+            rig.s[lead], rig.s[lead+1] = leg[0], leg[1]
+            rig.s[6+lead], rig.s[7+lead] = -1., 1.
+            rig.s[8] = rig.s[11] = speed
+            lib.inject_acc(0, 0, .92)
+            rig.one(HIGH)
+
+        extend(151.1)
+        assert lib.read_diagonal() == 0  # isolated one-tick disturbance
+        rig.s = stance()
+        rig.s[8] = rig.s[11] = speed
+        lib.inject_acc(0, 0, 1)
+        rig.tick(80, HIGH)
+        extend(150.5)
+        extend(150.9)
+        assert lib.read_diagonal() == 1 and lib.read_hits() == 0, (
+            speed, lib.read_cmd_speed(), lib.read_bal_speed(),
+            lib.read_bal_length(0), lib.read_bal_length(1))
+        assert 2. < max(abs(rig.out[i]) for i in (0, 1, 3, 4)) <= 5.2
+        assert rig.out[lead+2] < 0 and rig.out[5-lead] > 0
+        rig.one(HIGH, err=5)
+        assert lib.read_tolerant() == 1
+        assert_caps(lib, rig.out, "stale IMU during diagonal recovery")
+        rig.one(LOW)
+        assert_state(rig, TRIPPED)
+        rig.check_host()
+
+
 def test_idle_yaw(ctx):
     rig = ctx.fresh_rig()
     lib = rig.lib
@@ -3089,6 +3214,9 @@ TESTS = [
     ("hold_tolerance_faults", test_hold_tolerance_faults),
     ("tolerant_stop_paths", test_tolerant_stop_paths),
     ("tolerant_divergence", test_tolerant_divergence),
+    ("impact_guards", test_impact_guards),
+    ("drop_guards", test_drop_guards),
+    ("diagonal_guards", test_diagonal_guards),
     ("idle_yaw", test_idle_yaw),
     ("motion_forward_integration", test_motion_forward_integration),
     ("motion_reverse_turn_leg", test_motion_reverse_turn_leg),

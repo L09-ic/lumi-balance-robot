@@ -118,6 +118,8 @@ static int h_inited;
 
 static float mock_ratio(int i)
 {
+    /* Injecting an IMU failure does not change a configured hub's GR. */
+    if (h_fault == 5 && driver[i].gr>0.f) return driver[i].gr;
     if (h_fault == 42 && i == LW) return 0.f;
     if (h_fault == 43 && i == LW) return 7.f;
     if (h_fault == 44) return 15.76470588f;
@@ -273,6 +275,7 @@ int imu_sample(Attitude *a)
 #ifdef FIXED_R40
     if (inject_idle_z) a->wz += imu_diag.gyro[2] - imu_diag.z_delta;
 #endif
+    if (h_fault == 5) { imu_diag.fault = IMU_STALE; return 0; }
     if (use_filter && state==HOLD) {
         float *g=imu_diag.acc;
         float g2=g[0]*g[0]+g[1]*g[1]+g[2]*g[2];
@@ -286,8 +289,7 @@ int imu_sample(Attitude *a)
         filter_pitch=a->pitch;
         filter_roll=a->roll;
     }
-    if (h_fault == 5) imu_diag.fault = IMU_STALE;
-    return h_fault != 5;
+    return 1;
 }
 
 /* ------------------------------------------------------------------ */
@@ -348,6 +350,8 @@ static int HAL_FDCAN_AddMessageToTxFifoQ(FDCAN_HandleTypeDef *h,
         float max_t = i == LW ? 0.70f : (i == RW ? 0.56f : JOINT_CAP);
         float ratio = i % 3 == 2 ? mock_ratio(i) : 15.76470588f;
         float scale = i % 3 == 2 ? ratio / 15.76470588f : 1.f;
+        if (i%3!=2 && drop_joint_boost(&bal)) max_t=LANDING_JOINT_CAP;
+        if (i%3==2 && wheel_recovery(&bal)) max_t=driver[i].tmax/scale;
         if (!(fabsf(h_effort[i]) <= max_t * scale + 1.e-5f))
             HFAIL("wire cap i=%d effort=%.6f max=%.6f", i, h_effort[i], max_t * scale);
         if (i % 3 == 2) {
@@ -712,6 +716,11 @@ int probe_fixed_assist(const float *in, float *out, float *state,
 /* ------------------------------------------------------------------ */
 int read_state(void) { return (int)state; }
 const char *status_text(void) { return reason; }
+unsigned read_diagonal(void) { return bal.diagonal_count; }
+unsigned read_drops(void) { return bal.drops; }
+unsigned read_hits(void) { return bal.hits; }
+unsigned read_shock_ticks(void) { return imu_diag.shock_ticks; }
+int read_blocked(void) { return bal.blocked; }
 unsigned read_tolerant(void) { return tolerant; }
 const char *read_tolerant_why(void) { return tolerant_why; }
 unsigned off_status(void) { return off_mask; }

@@ -36,5 +36,5 @@ int motor_poll_fault(void);
 int motor_query(void);
 int motor_sample(Sample *s, uint32_t now, DrivePhase phase);
 int motor_switch(DrivePhase scope, int enable);
-int motor_command(const float out[N], float ramp);
+int motor_command(const float out[N], float ramp, int recovery, int landing);
 #endif

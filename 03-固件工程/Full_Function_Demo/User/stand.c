@@ -31,6 +31,7 @@ static const char *reason="boot";
 static Balance bal;
 static Sample sample;
 static float torque[N];
+static int recovery_sent;
 static MotionState motion;
 static sbus_frame_t rc_frame;
 static int rc_ok;
@@ -102,6 +103,22 @@ static void hold_tolerate(const char *why)
 {
     tolerant++;
     tolerant_why=why;
+}
+
+/* A temporarily invalid measurement must not leave the previous high
+   command latched. After a successful CAN poll clamp all six outputs
+   to their ordinary envelopes. */
+static void hold_measurement_fault(const char *why)
+{
+    hold_tolerate(why);
+    if (recovery_sent) {
+        int i;
+        for (i=0;i<N;i++) if (i%3!=2)
+            torque[i]=fmaxf(-JOINT_CAP,fminf(JOINT_CAP,torque[i]));
+        torque[LW]=fmaxf(-R15_LEFT_BWD_CAP,fminf(R13_LEFT_FWD_CAP,torque[LW]));
+        torque[RW]=fmaxf(-R20_RIGHT_CAP,fminf(R20_RIGHT_CAP,torque[RW]));
+        if (motor_command(torque,1.f,0,0)) recovery_sent=0;
+    }
 }
 
 static volatile int kill;
@@ -359,6 +376,8 @@ static void new_run(void)
     elapsed=off_mask=expected_off=attempts=0;
     normal_exit=0;
     rejected=0;
+    recovery_sent=0;
+    imu_diag.gyro_only=imu_diag.shock_ticks=0;
     imu_diag.fault=IMU_OK; /* discard a fault from an earlier run */
     peak_angle[0]=peak_angle[1]=peak_path=peak_hip=peak_wheel=peak_error=0;
     tolerant=0; tolerant_why="-";
@@ -626,7 +645,7 @@ static void aux_telemetry(uint32_t now)
 
     snprintf(buf,sizeof(buf),
         "[MOT] cmd v=%d mm/s w=%d mrad/s leg=%d mm | tgt v=%d w=%d leg=%d | "
-        "iref=%d mm yawref=%d mrad drive=%d risk=%d%% zCorr=%d urad/s\r\n",
+        "iref=%d mm yawref=%d mrad drive=%d risk=%d%% zCorr=%d urad/s hits=%u blocked=%d gyroTicks=%u drops=%u diag=%u obstacle=%d\r\n",
         (int)(motion.cmd.speed*1000.f),(int)(motion.cmd.turn*1000.f),
         (int)(motion.cmd.leg*1000.f),
         (int)(motion.target_speed*1000.f),(int)(motion.target_turn*1000.f),
@@ -634,11 +653,12 @@ static void aux_telemetry(uint32_t now)
         (int)(bal.iref*1000.f),(int)(bal.yawref*1000.f),bal.motion_used,
         (int)(motion.risk*100.f),
 #ifdef FIXED_R40
-        (int)(imu_diag.z_delta*1.e6f)
+        (int)(imu_diag.z_delta*1.e6f),
 #else
-        0
+        0,
 #endif
-        );
+        bal.hits,bal.blocked,imu_diag.shock_ticks,bal.drops,bal.diagonal_count,
+        bal.curb ? 2+(int)bal.curb : bal.wheel_block+2*bal.body_hit);
     log_write(buf);
 
 #ifndef FIXED_HOST
@@ -732,13 +752,14 @@ static void step(uint32_t now)
     /* Previous solved wheel speed, filtered over 80 ms for dV/dt.
        Keep tracking the filter at rest so launch has no derivative kick. */
     imu_diag.moving=imu_diag.balancing && bal.motion_used;
+    imu_diag.falling=bal.deep_drop && bal.drop_ticks>DROP_COOLDOWN;
     imu_diag.speed=imu_diag.balancing ? bal.speed : 0.f;
     imu_diag.forward_acc=(imu_diag.speed-imu_diag.speed_lp)/0.080f;
     imu_diag.speed_lp+=DT*imu_diag.forward_acc;
     if (!imu_diag.balancing) imu_diag.speed_lp=0.f;
 #endif
     if (!imu_sample(&sample.imu)) {
-        if (hold_relaxed()) { hold_tolerate("IMU"); return; }
+        if (hold_relaxed()) { hold_measurement_fault("IMU"); return; }
         stop("IMU",now); return;
     }
 #ifdef FIXED_R40
@@ -821,7 +842,7 @@ static void step(uint32_t now)
         attempting=0;
     }
     if (!motor_sample(&sample,now,ALL_ON)) {
-        if (hold_relaxed()) { hold_tolerate("DRIVE"); return; }
+        if (hold_relaxed()) { hold_measurement_fault("DRIVE"); return; }
         stop("DRIVE",now); return;
     }
 #ifdef FIXED_R11
@@ -836,10 +857,24 @@ static void step(uint32_t now)
     {
         MotionState next=motion;
         if (cycles) motion_update(&next,&rc_frame,rc_ok,1,DT);
+        /* Discard the old forward demand when pinned. A new stick command
+           away from the obstacle remains available without a timer. */
+        bal.stick_speed=next.stick_speed;
+        bal.forward_g=imu_diag.acc[0];
+        bal.vertical_g=imu_diag.acc[2];
+        if (bal.blocked && bal.stick_speed*bal.impact_dir<=0.f) {
+            bal.blocked=0;
+            bal.impact_dir=0.f; /* do not re-latch on the previous impact */
+        }
+        if (bal.blocked && next.cmd.speed*bal.impact_dir>0.f) {
+            next.accel=0.f;
+            next.cmd.speed=0.f;
+        }
         if (!balance_step(&bal,&sample,torque,0,&next.cmd)) {
-            if (hold_relaxed()) { hold_tolerate("LEGS"); return; }
+            if (hold_relaxed()) { hold_measurement_fault("LEGS"); return; }
             stop_at_limit("LIMIT",now); return;
         }
+        next.cmd.speed=bal.speed_cmd;
         motion=next;
     }
 #ifdef FIXED_R27
@@ -926,15 +961,19 @@ static void step(uint32_t now)
 #ifdef FIXED_R20
             if (i==RW) cap=R20_RIGHT_CAP;
 #endif
+            if (wheel_recovery(&bal)) cap=driver[i].tmax/hub_scale(i);
             if (torque[i]>cap) { torque[i]=cap; clipped=1; }
             if (torque[i]< -cap) { torque[i]=-cap; clipped=1; }
         }
 #endif
-        if (!motor_command(torque,ramp)) {
+        /* A failed send can still have updated one side. */
+        if (wheel_recovery(&bal) || drop_joint_boost(&bal)) recovery_sent=1;
+        if (!motor_command(torque,ramp,wheel_recovery(&bal),drop_joint_boost(&bal))) {
             if (hold_relaxed()) { hold_tolerate("TX"); return; }
             stop("TX",now); return;
         }
 #ifdef FIXED_R10
+        recovery_sent=wheel_recovery(&bal) || drop_joint_boost(&bal);
         fixed_sent(&bal,torque,ramp,clipped);
         motion_observe(&motion,&bal,&sample,torque);
         record_motion(ramp);

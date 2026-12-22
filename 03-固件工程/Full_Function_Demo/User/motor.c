@@ -325,15 +325,16 @@ int motor_switch(DrivePhase scope, int enable)
     return ok;
 }
 
-int motor_command(const float out[N], float ramp)
+int motor_command(const float out[N], float ramp, int recovery, int landing)
 {
+    const float joint_cap=landing ? LANDING_JOINT_CAP : JOINT_CAP;
     /* Pure MIT feed-forward. Both 12-bit gains are exactly zero. */
     uint8_t data[8]={0x80,0,0x80,0,0,0,0,0};
     int i,code,floor_code;
     for (i=0;i<N;i++) {
         float t=addr[i].sign*out[i]*ramp;
         float wire_cap=WHEEL_CAP;
-        float phys_cap=(i%3==2)?WHEEL_CAP:JOINT_CAP;
+        float phys_cap=(i%3==2)?WHEEL_CAP:joint_cap;
 #if defined(FIXED_R13) || defined(FIXED_R14) || defined(FIXED_R15) || defined(FIXED_R16) || defined(FIXED_R17)
         if (i==LW) {
             if (t>0.f) phys_cap=R13_LEFT_FWD_CAP;
@@ -345,6 +346,7 @@ int motor_command(const float out[N], float ramp)
 #ifdef FIXED_R20
         if (i==RW) phys_cap=R20_RIGHT_CAP;
 #endif
+        if (recovery && i%3==2) phys_cap=driver[i].tmax/hub_scale(i);
         if (!(fabsf(t)<=phys_cap)) return 0;
 #ifdef FIXED_R12
         if (i%3==2) {
@@ -360,12 +362,13 @@ int motor_command(const float out[N], float ramp)
 #ifdef FIXED_R20
             if (i==RW) wire_cap=R20_RIGHT_CAP*hub_scale(i);
 #endif
+            if (recovery) wire_cap=driver[i].tmax;
             if (!(fabsf(t)<=wire_cap+0.00001f)) return 0;
         }
 #endif
         code=(int)((1+t/driver[i].tmax)*2047.5f+0.5f);
         /* Round toward the interior when the nearest code exceeds the cap. */
-        floor_code=(int)ceilf((1-((i%3==2)?wire_cap:JOINT_CAP)/driver[i].tmax)*2047.5f);
+        floor_code=(int)ceilf((1-((i%3==2)?wire_cap:joint_cap)/driver[i].tmax)*2047.5f);
         if (code<floor_code) code=floor_code;
         if (code>4095-floor_code) code=4095-floor_code;
         data[6]=code>>8; data[7]=code&255;

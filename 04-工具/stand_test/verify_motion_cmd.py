@@ -149,6 +149,21 @@ int main(void)
     steps(&m, &f, 1, 1, 4500);
     CHECK(fabsf(m.cmd.speed + MOTION_SPEED_MAX) < 1e-5f, "full reverse %g", m.cmd.speed);
 
+    /* Near rest, a live counter-command crosses zero promptly in either
+       direction. A fast rolling chassis still uses the ordinary ramp. */
+    for (n=-1; n<=1; n+=2) {
+        motion_init(&m);
+        frame(&f, n>0 ? rev : fwd, mid, mid);
+        m.feedback=1;
+        m.cmd.speed=.24f*n;
+        m.measured_speed=.45f*n;
+        steps(&m,&f,1,1,1);
+        CHECK(n*m.cmd.speed>.238f, "rolling reversal");
+        m.measured_speed=.12f*n;
+        steps(&m,&f,1,1,75);
+        CHECK(n*m.cmd.speed<0.f, "near-stop reversal %g",m.cmd.speed);
+    }
+
     /* Full left/right turn at rest: +1.05 rad/s at raw low, -1.05 at raw high. */
     frame(&f, mid, lo, mid);
     motion_init(&m);

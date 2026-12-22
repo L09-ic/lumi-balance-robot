@@ -17,9 +17,33 @@ sys.path.insert(0, str(host.HERE.parent / "wheel_sim" / "contact"))
 import plant
 
 
-def simulate(lib, name, events, seconds, step_mm=0, initial=150, mu=.7, drag=False, measure=False, filtered=False):
+def simulate(lib, name, events, seconds, step_mm=0, initial=150, mu=.7, drag=False, measure=False, filtered=False, kind="patch", wall_x=.9,
+             drop_angle=None):
+    if drop_angle is not None:
+        assert kind == "down" and measure and filtered and step_mm > 0
     xml = plant.model(mu=mu)
-    if step_mm:
+    if step_mm and kind in ("up", "down", "wall"):
+        # Both tires encounter a square edge. The wall can be moved for a longer run-up.
+        h = step_mm/1000
+        if kind == "down":
+            xml = xml.replace('name="floor"', f'name="floor" pos="0 0 {-h}"')
+            if drop_angle is None:
+                patch = '<geom type="box" size="2 2 .1" pos="-1.1 0 -.1" contype="1" conaffinity="2"/>'
+            else:
+                # Top edge x + y*tan(angle) = wall_x. The lower plane is
+                # continuous, so either wheel can touch down first.
+                a = math.radians(drop_angle)
+                sn, cs = math.sin(a), math.cos(a)
+                length = (wall_x+3.1)/2
+                patch = (f'<geom type="box" size="{length} 12 .1" '
+                         f'pos="{wall_x-length*cs} {-length*sn} -.1" '
+                         f'quat="{math.cos(a/2)} 0 0 {math.sin(a/2)}" '
+                         'contype="1" conaffinity="2"/>')
+        else:
+            edge = wall_x if kind == "wall" else .9
+            patch = f'<geom type="box" size="6 2 {h/2}" pos="{6+edge} 0 {h/2}" contype="1" conaffinity="2"/>'
+        xml = xml.replace("<worldbody>", "<worldbody>" + patch)
+    elif step_mm:
         # 25 cm long raised patch in the left tire track only.
         patch = (f'<geom type="box" size=".125 .065 {step_mm/2000}" '
                  f'pos=".90 .1325 {step_mm/2000}" contype="1" conaffinity="2"/>')
@@ -51,6 +75,11 @@ def simulate(lib, name, events, seconds, step_mm=0, initial=150, mu=.7, drag=Fal
     lib.estimated_roll.restype = lib.estimated_pitch.restype = host.F
     tires = [p.geom(side+"tire").id for side in "LR"]
     buf = np.empty(6)
+    # MIT wire bounds are verified in replay_full.c. The plant has its own
+    # torque/speed curve, independent of the firmware's normal wheel caps.
+    joint = plant.JOINT["output_limit_Nm"]
+    motor_caps = np.array([joint, joint, plant.WHEEL_CAP]*2)
+    floor = p.geom("floor").id
     for k in range(int(seconds * 500)):
         if k in events:
             for ch, value in zip((2, 3, 4), events[k]):
@@ -60,7 +89,12 @@ def simulate(lib, name, events, seconds, step_mm=0, initial=150, mu=.7, drag=Fal
             acc = (d.qvel[:3]-previous_velocity)/plant.DT
             previous_velocity[:] = d.qvel[:3]
             acc[2] += 9.81
-            lib.inject_acc(*(d.xmat[1].reshape(3,3).T @ acc / 9.81))
+            # The fixture holds the IMU level at enable. Exclude the model's
+            # unsupported initial settling transient from the sensor stream.
+            g = d.xmat[1].reshape(3,3).T @ acc / 9.81
+            if drop_angle is not None:
+                g = np.clip(g, -6., 6.)
+            lib.inject_acc(*(g if k >= 100 else [0., 0., 1.]))
         state = lib.run_tick(host.Sample(*a), out, host.HIGH, 0, host.ERR)
         assert state == host.HOLD and not lib.host_error_count(), lib.host_error_text()
         delay.append(np.array(out))
@@ -71,9 +105,10 @@ def simulate(lib, name, events, seconds, step_mm=0, initial=150, mu=.7, drag=Fal
                 idx = p.joint(joint).dofadr[0]
                 p.dof_frictionloss[idx] = .09+(.28*ratio-.09)*math.exp(-(d.qvel[idx]/.24)**2)
         omega = np.array(a[6:12])
-        cap = plant.available_torque(np.array(host.CAPS), omega, effort)
+        cap = plant.available_torque(motor_caps, omega, effort)
         d.ctrl[:] = np.clip(effort, -cap, cap) / p.actuator_gear[:, 0]
-        low = 0
+        low = landed = 0
+        body_contact = False
         min_load = 1e6
         for _ in range(4):
             mj.mj_step(p, d)
@@ -81,9 +116,22 @@ def simulate(lib, name, events, seconds, step_mm=0, initial=150, mu=.7, drag=Fal
             if measure and k >= 100:
                 loads = [0., 0.]
                 for j, contact in enumerate(d.contact):
-                    assert contact.geom[1] in tires, "non-tire contact"
+                    # MuJoCo can report the tire first against a box and
+                    # second against a plane.
+                    tire = contact.geom[0] if contact.geom[0] in tires else contact.geom[1]
+                    if drop_angle is not None and tire not in tires:
+                        # Keep the failed trajectory in the matrix instead of
+                        # aborting the other trials when the case hits ground.
+                        body_contact = True
+                        continue
+                    if kind == "wall" and tire not in tires:
+                        continue
+                    assert tire in tires, f"non-tire contact {contact.geom}"
                     mj.mj_contactForce(p,d,j,buf)
-                    loads[tires.index(contact.geom[1])] += buf[0]
+                    idx = tires.index(tire)
+                    loads[idx] += buf[0]
+                    if drop_angle is not None and floor in contact.geom and buf[0] > .1:
+                        landed |= 1 << idx
                 min_load = min(min_load, *loads)
                 if min(loads)<.1:
                     low += .5
@@ -97,12 +145,27 @@ def simulate(lib, name, events, seconds, step_mm=0, initial=150, mu=.7, drag=Fal
                      d.qpos[0], lib.read_cmd_turn(), a[16], low, min_load,
                      lib.read_path(), d.qpos[1], lib.read_target_speed(),
                      math.degrees(lib.estimated_pitch()), math.degrees(lib.estimated_roll()),
-                     math.atan2(d.xmat[1,3], d.xmat[1,0])])
-        if max(abs(a[12]), abs(a[13])) > .35 or lib.read_tolerant():
+                     math.atan2(d.xmat[1,3], d.xmat[1,0]),
+                     d.qvel[0], lib.read_hits(), lib.read_blocked(), lib.read_shock_ticks(),
+                     max(abs(out[2]), abs(out[5]))])
+        if drop_angle is not None:
+            edge_x = max(d.geom_xpos[m,0] + sn/cs*d.geom_xpos[m,1] for m in tires)
+            rows[-1].extend([landed, edge_x, lib.read_drops(),
+                             max(abs(out[i]) for i in (0, 1, 3, 4)), lib.read_diagonal(), int(body_contact)])
+        if body_contact or max(abs(a[12]), abs(a[13])) > .35 or lib.read_tolerant():
             break
     r = np.array(rows)
+    if drop_angle is not None:
+        return r, lib.read_tolerant(), stops.ms
+    if not step_mm:
+        assert not lib.read_drops(), f"{name} false drop on flat floor"
+        assert not r[:, 24].any(), f"{name} false impact on flat floor"
     if measure:
-        assert len(r)==seconds*500 and not stops.hits and not lib.read_tolerant(), name
+        hits = np.flatnonzero(r[:, 24])
+        entry = f" entry={r[max(0, hits[0]-4), 23]:.3f}" if len(hits) else ""
+        assert len(r)==seconds*500 and not stops.hits and not lib.read_tolerant(), (
+            f"t={r[-1,0]:.3f}s hip_margin={r[:,5].min():.2f} "
+            f"stops={stops.ms:.1f}ms tol={lib.read_tolerant()}{entry}")
         assert np.isfinite(r).all()
         return r
     print(f"{name:14} t={len(r)/500:5.2f} vpk={abs(r[:,2]).max():.3f} "

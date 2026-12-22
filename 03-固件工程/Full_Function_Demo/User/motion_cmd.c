@@ -59,6 +59,7 @@ void motion_init(MotionState *m)
     if (m == NULL) return;
     m->accel = m->risk = m->measured_speed = 0.f;
     m->feedback = 0;
+    m->stick_speed = 0.f;
     m->brake_slope = 0.f;
     m->shortest = m->longest = MOTION_LEG_CENTER;
     m->cmd.speed = 0.0f;
@@ -152,6 +153,14 @@ static float drive_step(MotionState *m, float target, float dt, int neutral)
         m->accel = fminf(m->accel + MOTION_JERK*dt, MOTION_DRIVE_ACCEL*authority);
         rate = m->accel;
     }
+    /* Ease partial-stick acceleration before reaching cruise so the
+       chassis has less forward lean on contact. Keep full-stick launch,
+       coasting, reversal and the initial acceleration unchanged. */
+    if (target*v>0 && fabsf(target)>fabsf(v) && m->feedback) {
+        float blend=clampf((1.50f-fabsf(target))/.50f,0.f,1.f);
+        float ease=fmaxf(.16f, .94f*fabsf(target-v));
+        rate+=blend*(fminf(rate,ease)-rate);
+    }
     /* Ease into the target so the balance loop has time to catch up. */
     rate = fminf(rate, fmaxf(0.035f, 3.f*fabsf(target-v)));
     return approach(v, target, rate, dt);
@@ -198,6 +207,7 @@ void motion_update(MotionState *m, const sbus_frame_t *frame, int valid, int run
         m->leg_setpoint = target_leg;
     }
 
+    m->stick_speed = target_speed;
     neutral = valid && frame != NULL && target_speed==0.f;
     move_requested = target_speed != 0.f || target_turn != 0.f;
     moving = move_requested || m->cmd.speed != 0.f || m->cmd.turn != 0.f ||

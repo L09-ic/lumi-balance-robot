@@ -11,8 +11,8 @@ static inline ImuFault attitude_accel_check(float g2,float az,float pitch,float 
     ImuFault fault=(g2<0.16f || g2>6.25f) ? IMU_GRAVITY :
                    (az<0.2f ? IMU_AXIS : IMU_OK);
 #ifdef FULL_DEMO
-    if (fault==IMU_OK || !imu_diag.moving) imu_diag.gyro_only=0;
-    else if (imu_diag.balancing && imu_diag.gyro_only<55U &&
+    if (fault==IMU_OK || !imu_diag.moving || !imu_diag.balancing) imu_diag.gyro_only=0;
+    else if (imu_diag.gyro_only<(imu_diag.falling?125U:55U) &&
              fabsf(pitch)<0.35f && fabsf(roll)<0.30f) {
         ++imu_diag.gyro_only;
         ++imu_diag.shock_ticks;

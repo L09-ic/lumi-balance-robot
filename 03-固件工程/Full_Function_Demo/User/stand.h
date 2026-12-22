@@ -14,6 +14,7 @@
 #define DT 0.002f
 #define DEG 0.01745329252f
 #define JOINT_CAP 2.0f
+#define LANDING_JOINT_CAP 5.2f /* J4310M rated output, only for confirmed drops */
 #define WHEEL_CAP 0.60f
 
 #if defined(FIXED_R13) || defined(FIXED_R14) || defined(FIXED_R15) || defined(FIXED_R16) || defined(FIXED_R17)
@@ -112,6 +113,9 @@ typedef struct {
 typedef struct {
     float speed, turn, leg, leg_rate;
 } MotionCmd;
+#ifdef FULL_DEMO
+typedef enum { CURB_NONE, CURB_ROLLING, CURB_STEEP, CURB_LIFT } CurbMode;
+#endif
 typedef struct {
     float length[2], tilt[2], speed, path, yaw;
 #ifdef FIXED_R10
@@ -151,8 +155,54 @@ typedef struct {
 #ifdef FIXED_R39
     float early_speed;
 #endif
+    unsigned drop_ticks, drops, extended, touched;
+    int deep_drop, diagonal, leading_leg;
+    unsigned level_ticks, heading_ticks, diagonal_count, unloading;
+    unsigned push_ticks, tuck_ticks;
+    float entry_speed, steer_split, support_force, tuck_length;
+    float vertical_g;
+    unsigned impact, hits;
+    float impact_dir, stick_speed;
+    float impact_length, approach_speed, forward_g;
+    CurbMode curb;
+    int slow_hit, blocked, wheel_block, body_hit;
 #endif
 } Balance;
+
+#ifdef FULL_DEMO
+/* 2 ms ticks, including a 60 ms lockout at the end. The diagonal
+   recovery needs an extra 100 ms to settle after staggered touchdown. */
+#define DROP_TICKS 200U
+#define DROP_COOLDOWN 30U
+#define DIAGONAL_TICKS 250U
+static inline int diagonal_active(const Balance *b)
+{
+    return b->diagonal && b->drop_ticks>DROP_COOLDOWN;
+}
+static inline int edge_drive(const Balance *b)
+{
+    return b->diagonal && b->drop_ticks>DIAGONAL_TICKS-145U && !b->touched;
+}
+static inline int landing_active(const Balance *b)
+{
+    return b->deep_drop && b->drop_ticks>DROP_COOLDOWN &&
+           b->drop_ticks<=(b->diagonal ? DIAGONAL_TICKS : DROP_TICKS)-25U;
+}
+
+static inline int drop_joint_boost(const Balance *b)
+{
+    return diagonal_active(b) || landing_active(b);
+}
+
+static inline int impact_drive(const Balance *b)
+{
+    return b->motion_used && b->impact>IMPACT_TICKS-IMPACT_DRIVE_TICKS;
+}
+static inline int wheel_recovery(const Balance *b)
+{
+    return impact_drive(b) || edge_drive(b);
+}
+#endif
 
 int balance_check_support(Balance *b, const Sample *in);
 int balance_step(Balance *b, const Sample *in, float out[N], int starting, const MotionCmd *cmd);
@@ -196,7 +246,7 @@ typedef struct {
     float z_delta;
 #endif
 #ifdef FULL_DEMO
-    int moving;
+    int moving, falling;
     unsigned gyro_only, shock_ticks;
     float speed, speed_lp, forward_acc;
 #endif

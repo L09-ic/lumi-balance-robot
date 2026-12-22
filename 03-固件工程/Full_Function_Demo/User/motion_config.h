@@ -63,7 +63,7 @@
 /* Requested hard limit from the user: 3.0 m/s. The 3.4 m/s reference in the
  * live simulation is above this; keep this at 3.0 unless explicitly asked. */
 #define MOTION_SPEED_MAX            3.0f
-/* R14: retain the normal ramp for partial stick, reversal and slow stops.
+/* R14: retain the normal ramp for partial stick and slow stops.
  * Extra braking requires a centred stick and live motion feedback. */
 #define MOTION_SPEED_ACCEL          0.60f
 #define MOTION_BRAKE_MAX            2.40f  /* command slew, m/s^2 */
@@ -109,6 +109,21 @@
 /* Incremental stick rate (m/s at full CH3 deflection).  Matches LEG_RATE so
  * the ramped leg follows the persistent setpoint without lagging behind. */
 #define MOTION_LEG_STICK_RATE       0.07f
+
+/* Impact timings in 2 ms control cycles. */
+#define IMPACT_TICKS                250U
+#define IMPACT_DRIVE_TICKS          125U
+#define IMPACT_STALL_DELAY           45U
+#define IMPACT_RELIEF_TICKS          19U
+#define IMPACT_PROBE_TICKS            4U  /* classify first 8 ms of travel */
+#define IMPACT_CLIMB_TICKS          100U  /* 200 ms before stall detection */
+#define IMPACT_LIFT_MIN_CMD          0.37f /* m/s, require continued drive */
+#define IMPACT_LIFT_MIN_SPEED        0.40f /* m/s, below this allow a controlled stop */
+#define IMPACT_LIFT_MAX_SPEED        0.58f
+#define IMPACT_LIFT_TICKS             35U  /* shorten by up to 4 ticks with speed */
+#define IMPACT_UNLOAD_TICKS           52U  /* end initial climb assistance at 104 ms */
+#define IMPACT_ARREST_TICKS         175U
+#define IMPACT_SPEED_DROP           0.060f
 
 /* ---- Balance controller reference --------------------------------------- */
 /* control.py / interactive.py use velocity_weight=0.95 for the live UI.
