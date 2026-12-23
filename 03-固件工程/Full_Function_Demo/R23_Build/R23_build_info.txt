@@ -1,0 +1,7 @@
+FULL_FUNCTION_DEMO R23 | offline candidate | not flashed
+Keil full rebuild: 0 errors, 0 warnings
+25 files match User; base matches R22_Build/N_Build/R22_User
+HEX file bytes: 240389
+Intel HEX records: 5345, checksums verified, unique EOF
+Flash image: 85444 bytes, 0x08000000..0x08014dc3
+SHA-256: f7380c95802b3f9b39254609a380f244d0d8b7bc06f5154e5982a97dd63fe395

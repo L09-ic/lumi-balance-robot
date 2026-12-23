@@ -383,6 +383,23 @@ int balance_step(Balance *b, const Sample *s, float out[N], int starting, const 
     if (b->blocked && b->curb && b->stop_anchor && b->motion_used &&
         (b->path-b->iref)*b->impact_dir<-.045f && b->speed*b->impact_dir<-.075f)
         b->stop_anchor=0;
+    /* Neutral must eventually stop the moving target even when the
+       velocity never crosses the normal speed capture threshold. */
+    if (!b->motion_used || b->speed_cmd!=0.f || b->turn_cmd!=0.f ||
+        b->stick_speed!=0.f || b->blocked || b->impact || b->drop_ticks ||
+        fabsf(b->leg_rate)>.005f || fabsf(b->speed)>.28f ||
+        fabsf(a->wy)>.55f || fabsf(a->wz)>.40f || fabsf(a->pitch)>.12f ||
+        fabsf(a->roll)>.10f || fabsf(theta)>.12f)
+        b->neutral_ticks=0;
+    else if (b->neutral_ticks<350U) ++b->neutral_ticks;
+    /* 240 ms of slow, upright neutral. Latch once, even with persistent
+       bias or drag. Never chase the wheels after the latch. */
+    if (b->neutral_ticks>=120U && !b->stop_anchor) {
+        ++b->park_count;
+        b->stop_anchor=1;
+        b->iref=b->path;
+        b->capture_ticks=0;
+    }
     /* Once translation ends, capture position even if yaw is still
        settling. Never let a moving reference follow a slow rollback. */
     if (b->speed_cmd!=0.f) {
@@ -422,9 +439,16 @@ int balance_step(Balance *b, const Sample *s, float out[N], int starting, const 
            discontinuous torque change on stick release at cruising speed. */
         if (!b->stop_anchor) b->iref+=0.006f*(b->path-b->iref);
         b->yawref+=0.006f*(b->yaw-b->yawref);
-        if (b->stop_anchor && fabsf(b->speed)<0.075f && fabsf(a->wz)<0.36f &&
+        /* The ordinary 250 ms settle test below can keep restarting in
+           stick-slip. Hand back to the standing loop with a bounded error. */
+        if (b->stop_anchor && b->neutral_ticks>=175U && fabsf(b->speed)<.24f &&
+            fabsf(b->path-b->iref)<.11f && fabsf(a->wy)<.35f) {
+            b->motion_used=0;
+            b->yawref=b->yaw;
+            b->trim=0.f;
+        } else if (b->stop_anchor && fabsf(b->speed)<0.075f && fabsf(a->wz)<0.36f &&
             fabsf(a->wy)<0.20f && fabsf(a->pitch)<5.f*DEG &&
-            fabsf(a->roll)<5.f*DEG && fabsf(b->path-b->iref)<0.045f &&
+            fabsf(a->roll)<5.f*DEG && (fabsf(b->path-b->iref)<0.045f || b->neutral_ticks>=350U) &&
             fabsf(b->yaw-b->yawref)<0.09f) {
             if (++b->quiet_ticks>=125U) {
                 b->motion_used=0;
@@ -568,6 +592,26 @@ int balance_step(Balance *b, const Sample *s, float out[N], int starting, const 
 #endif
     x[4]=-a->pitch; x[5]=-a->wy;
 #ifdef FULL_DEMO
+    /* During a push let the axle catch the chassis before pulling back
+       to the original parking point. Do not move the reference. At speed
+       require an overrun, so a blocked wheel still uses impact detection. */
+    if (b->catch_ticks) --b->catch_ticks;
+    if (starting || b->impact || b->drop_ticks || b->blocked ||
+        fabsf(b->leg_cmd-.150f)>=.010f || fabsf(b->leg_rate)>=.005f ||
+        fabsf(b->turn_cmd)>=.05f || fabsf(b->speed_cmd)>=1.20f ||
+        (b->motion_used && fabsf(b->stick_speed-b->speed_cmd)>.08f))
+        b->catch_ticks=0;
+    else if ((!b->motion_used || (b->speed_cmd*b->speed>0.f &&
+             fabsf(b->speed)>fabsf(b->speed_cmd)+.14f)) &&
+             (fabsf(theta)>.055f || fabsf(rate)>1.0f || fabsf(a->pitch)>.08f) &&
+             (fabsf(b->speed-b->speed_cmd)>.14f || fabsf(rate)>1.8f)) {
+        if (!b->catch_ticks) ++b->catch_count;
+        b->catch_ticks=180U;
+    }
+    if (b->catch_ticks) {
+        /* Full relief for 60 ms, then fade back over 300 ms. */
+        x[2]*=1.f-.50f*assist_fraction(b->catch_ticks/150.f);
+    }
     /* Recover leg swing relative to the chassis after abrupt wheel arrest. */
     if (b->impact && b->motion_used)
         x[4]+=limit((b->curb?.55f:(b->slow_hit?.65f:.40f))*(theta-a->pitch),.16f);
@@ -590,6 +634,16 @@ int balance_step(Balance *b, const Sample *s, float out[N], int starting, const 
     }
 #endif
     roll=275*a->roll+5.5f*a->wx;
+#ifdef FULL_DEMO
+    /* Rate-dependent return damping: blend, rather than switch, at the
+       approach/return boundary. Preserve the normal 15 N force bound. */
+    if (!starting && !b->impact && !b->drop_ticks &&
+        fabsf(b->leg_cmd-.150f)<.010f && fabsf(b->leg_rate)<.005f &&
+        fabsf(b->speed_cmd)<1.2f && fabsf(b->turn_cmd)<.05f && a->roll*a->wx<0.f) {
+        float w=assist_fraction((fabsf(a->wx)-.25f)/.35f);
+        roll+=(w*(120.f*a->roll+15.f*a->wx-roll));
+    }
+#endif
 #ifdef FULL_DEMO
     /* Share vertical load according to actual lateral acceleration.
        Leave the R41 standing law and total roll force limit unchanged. */
@@ -701,11 +755,21 @@ int balance_step(Balance *b, const Sample *s, float out[N], int starting, const 
             if (i%3==2) continue;
             sign=s->pos[i]>=0.f?1.f:-1.f;
             q=sign*s->pos[i]; dq=sign*s->vel[i];
-            predict=q+.040f*dq;
-            if (dq>0.f && predict>78.f*DEG)
-                out[i]-=sign*limit(16.f*(predict-78.f*DEG),.65f);
-            else if (dq<0.f && predict<33.f*DEG)
-                out[i]+=sign*limit(16.f*(33.f*DEG-predict),.65f);
+            /* Keep the R21 restoring contribution during high speed
+               centered-stick braking. Blend only the R22 increment. */
+            float p21=q+.040f*dq, t21=0.f, t22=0.f, w=1.f;
+            predict=q+.060f*dq;
+            if (dq>0.f && p21>78.f*DEG)
+                t21=-sign*limit(16.f*(p21-78.f*DEG),.65f);
+            else if (dq<0.f && p21<33.f*DEG)
+                t21=sign*limit(16.f*(33.f*DEG-p21),.65f);
+            if (dq>0.f && predict>76.f*DEG)
+                t22=-sign*limit(22.f*(predict-76.f*DEG),1.00f);
+            else if (dq<0.f && predict<35.f*DEG)
+                t22=sign*limit(22.f*(35.f*DEG-predict),1.00f);
+            if (b->motion_used && fabsf(b->stick_speed)<.03f)
+                w=assist_fraction((1.20f-fabsf(b->speed))/.40f);
+            out[i]+=t21+w*(t22-t21);
         }
     }
 #endif
@@ -718,7 +782,10 @@ int balance_step(Balance *b, const Sample *s, float out[N], int starting, const 
         if (guard && !(fabsf(out[i])<20)) { why="TORQUE"; return 0; }
 #ifdef FULL_DEMO
         /* During recovery the final wheel bound is the MIT driver range. */
-        if (i%3==2 && wheel_recovery(b)) continue;
+        if (i%3==2 && wheel_recovery(b)) {
+            if (b->catch_ticks) out[i]=limit(out[i],PUSH_WHEEL_CAP);
+            continue;
+        }
 #endif
         out[i]=limit(out[i],cap);
     }

@@ -137,7 +137,14 @@ static inline void fixed_sent(Balance *b,const float out[N],float ramp,int clipp
         if (fabsf(demand)>=FIXED_POSITION_LIMIT && demand*error>=0.f) return;
         if (error>0.08f) error=0.08f;
         if (error< -0.08f) error=-0.08f;
-        b->trim+=0.20f*DT*error;
+#ifdef FULL_DEMO
+        /* Use a faster integral only after a real stop outside the 12 mm
+           local window. Preserve the 16 mm/s slew and trim ceiling. */
+        if (b->stop_anchor && !b->catch_ticks && fabsf(error)>.012f)
+            b->trim+=DT*fmaxf(-.016f,fminf(.016f,.45f*error));
+        else
+#endif
+            b->trim+=0.20f*DT*error;
 #else
         fabsf(b->path)<0.15f && fabsf(b->speed)<0.15f) {
         b->trim+=0.25f*DT*b->path;

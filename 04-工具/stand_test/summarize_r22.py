@@ -73,6 +73,35 @@ def analyze(row,folder,refdir):
                 tail=xx[k+15000:k+30001]
                 status,d=drift_status(tail)
                 result.update(park_status=status,park_last30_signed_m=float(np.sum(d)),park_last30_mps=float(np.sum(d)/30),last10_1_m=float(d[0]),last10_2_m=float(d[1]),last10_3_m=float(d[2]))
+    if group in ("brake","high"):
+        release=14.8 if group=="brake" else (17.0 if name.endswith("threshold") else 16.8)
+        i=np.searchsorted(t,release)
+        if i<len(t):
+            speed=x("body_speed"); direction=1 if speed[i]>=0 else -1
+            # signed path along moving heading, not fixed world x
+            paths=np.r_[0.,np.cumsum(np.diff(x("x")[i:])*np.cos(x("yaw")[i:-1])+np.diff(x("y")[i:])*np.sin(x("yaw")[i:-1]))]*direction
+            result.update(first_release_s=release,release_body_speed_mps=float(speed[i]),release_yaw_rate=float(x("yaw_rate")[i]),max_signed_braking_m=float(paths.max()),max_rollback_m=float(np.max(np.maximum.accumulate(paths)-paths)))
+            crossing=np.flatnonzero(speed[i:]*direction<-.02)
+            result["body_reverse_s_after_release"]=float(crossing[0]*DT) if len(crossing) else ""
+            if group=="brake":
+                reverse=np.searchsorted(t,15.2)
+                if reverse<len(t):
+                    target=x("target_speed")[reverse:]
+                    m=np.flatnonzero(x("cmd_speed")[reverse:]*direction<-.02)
+                    result["reverse_command_latency_s"]=float(m[0]*DT) if len(m) else ""
+            cmd_speed=x("cmd_speed");cmd_turn=x("cmd_turn")
+            result["high_actual_low_cmd_ms"]=int(np.sum((abs(speed)>=1.20)&(abs(cmd_speed)<1.20)))*2
+            result["high_yaw_low_cmd_ms"]=int(np.sum((abs(x("yaw_rate"))>=.15)&(abs(cmd_turn)<.05)))*2
+            if "pred_gate" in c:
+                gate=x("pred_gate")
+                result["predictor_gate_transitions"]=int(np.sum(np.diff(gate)!=0))
+                result["max_abs_pred_Nm"]=float(np.max(abs(np.nan_to_num(a[:,[c["pred_"+j] for j in ("la","le","lw","ra","re","rw")]]))))
+    if group=="bias" and len(t)>30000:
+        # Additional diagnostic only, if no qualified stop window.
+        k=len(t)-15001; heading=x("yaw")[k]
+        xx=(x("x")[k:]-x("x")[k])*math.cos(heading)+(x("y")[k:]-x("y")[k])*math.sin(heading)
+        st,seg=drift_status(xx)
+        result.update(fixed_tail_diagnostic=st,fixed_tail_signed_m=float(seg.sum()),fixed_tail_1_m=float(seg[0]),fixed_tail_2_m=float(seg[1]),fixed_tail_3_m=float(seg[2]))
     if group=="edge":
         i=np.searchsorted(t,4.8);k=np.searchsorted(t,14.8)
         result.update(target_speed_min=float(x("target_speed")[i:k].min()),target_speed_max=float(x("target_speed")[i:k].max()),target_turn_min=float(x("target_turn")[i:k].min()),target_turn_max=float(x("target_turn")[i:k].max()))

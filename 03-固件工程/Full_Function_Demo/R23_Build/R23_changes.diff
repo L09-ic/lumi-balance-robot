@@ -1,0 +1,170 @@
+--- R22_User/balance.c
++++ R23_User/balance.c
+@@ -383,6 +383,23 @@
+     if (b->blocked && b->curb && b->stop_anchor && b->motion_used &&
+         (b->path-b->iref)*b->impact_dir<-.045f && b->speed*b->impact_dir<-.075f)
+         b->stop_anchor=0;
++    /* Neutral must eventually stop the moving target even when the
++       velocity never crosses the normal speed capture threshold. */
++    if (!b->motion_used || b->speed_cmd!=0.f || b->turn_cmd!=0.f ||
++        b->stick_speed!=0.f || b->blocked || b->impact || b->drop_ticks ||
++        fabsf(b->leg_rate)>.005f || fabsf(b->speed)>.28f ||
++        fabsf(a->wy)>.55f || fabsf(a->wz)>.40f || fabsf(a->pitch)>.12f ||
++        fabsf(a->roll)>.10f || fabsf(theta)>.12f)
++        b->neutral_ticks=0;
++    else if (b->neutral_ticks<350U) ++b->neutral_ticks;
++    /* 240 ms of slow, upright neutral. Latch once, even with persistent
++       bias or drag. Never chase the wheels after the latch. */
++    if (b->neutral_ticks>=120U && !b->stop_anchor) {
++        ++b->park_count;
++        b->stop_anchor=1;
++        b->iref=b->path;
++        b->capture_ticks=0;
++    }
+     /* Once translation ends, capture position even if yaw is still
+        settling. Never let a moving reference follow a slow rollback. */
+     if (b->speed_cmd!=0.f) {
+@@ -422,9 +439,16 @@
+            discontinuous torque change on stick release at cruising speed. */
+         if (!b->stop_anchor) b->iref+=0.006f*(b->path-b->iref);
+         b->yawref+=0.006f*(b->yaw-b->yawref);
+-        if (b->stop_anchor && fabsf(b->speed)<0.075f && fabsf(a->wz)<0.36f &&
++        /* The ordinary 250 ms settle test below can keep restarting in
++           stick-slip. Hand back to the standing loop with a bounded error. */
++        if (b->stop_anchor && b->neutral_ticks>=175U && fabsf(b->speed)<.24f &&
++            fabsf(b->path-b->iref)<.11f && fabsf(a->wy)<.35f) {
++            b->motion_used=0;
++            b->yawref=b->yaw;
++            b->trim=0.f;
++        } else if (b->stop_anchor && fabsf(b->speed)<0.075f && fabsf(a->wz)<0.36f &&
+             fabsf(a->wy)<0.20f && fabsf(a->pitch)<5.f*DEG &&
+-            fabsf(a->roll)<5.f*DEG && fabsf(b->path-b->iref)<0.045f &&
++            fabsf(a->roll)<5.f*DEG && (fabsf(b->path-b->iref)<0.045f || b->neutral_ticks>=350U) &&
+             fabsf(b->yaw-b->yawref)<0.09f) {
+             if (++b->quiet_ticks>=125U) {
+                 b->motion_used=0;
+@@ -568,6 +592,26 @@
+ #endif
+     x[4]=-a->pitch; x[5]=-a->wy;
+ #ifdef FULL_DEMO
++    /* During a push let the axle catch the chassis before pulling back
++       to the original parking point. Do not move the reference. At speed
++       require an overrun, so a blocked wheel still uses impact detection. */
++    if (b->catch_ticks) --b->catch_ticks;
++    if (starting || b->impact || b->drop_ticks || b->blocked ||
++        fabsf(b->leg_cmd-.150f)>=.010f || fabsf(b->leg_rate)>=.005f ||
++        fabsf(b->turn_cmd)>=.05f || fabsf(b->speed_cmd)>=1.20f ||
++        (b->motion_used && fabsf(b->stick_speed-b->speed_cmd)>.08f))
++        b->catch_ticks=0;
++    else if ((!b->motion_used || (b->speed_cmd*b->speed>0.f &&
++             fabsf(b->speed)>fabsf(b->speed_cmd)+.14f)) &&
++             (fabsf(theta)>.055f || fabsf(rate)>1.0f || fabsf(a->pitch)>.08f) &&
++             (fabsf(b->speed-b->speed_cmd)>.14f || fabsf(rate)>1.8f)) {
++        if (!b->catch_ticks) ++b->catch_count;
++        b->catch_ticks=180U;
++    }
++    if (b->catch_ticks) {
++        /* Full relief for 60 ms, then fade back over 300 ms. */
++        x[2]*=1.f-.50f*assist_fraction(b->catch_ticks/150.f);
++    }
+     /* Recover leg swing relative to the chassis after abrupt wheel arrest. */
+     if (b->impact && b->motion_used)
+         x[4]+=limit((b->curb?.55f:(b->slow_hit?.65f:.40f))*(theta-a->pitch),.16f);
+@@ -738,7 +782,10 @@
+         if (guard && !(fabsf(out[i])<20)) { why="TORQUE"; return 0; }
+ #ifdef FULL_DEMO
+         /* During recovery the final wheel bound is the MIT driver range. */
+-        if (i%3==2 && wheel_recovery(b)) continue;
++        if (i%3==2 && wheel_recovery(b)) {
++            if (b->catch_ticks) out[i]=limit(out[i],PUSH_WHEEL_CAP);
++            continue;
++        }
+ #endif
+         out[i]=limit(out[i],cap);
+     }
+--- R22_User/fixed_motion.h
++++ R23_User/fixed_motion.h
+@@ -137,7 +137,14 @@
+         if (fabsf(demand)>=FIXED_POSITION_LIMIT && demand*error>=0.f) return;
+         if (error>0.08f) error=0.08f;
+         if (error< -0.08f) error=-0.08f;
+-        b->trim+=0.20f*DT*error;
++#ifdef FULL_DEMO
++        /* Use a faster integral only after a real stop outside the 12 mm
++           local window. Preserve the 16 mm/s slew and trim ceiling. */
++        if (b->stop_anchor && !b->catch_ticks && fabsf(error)>.012f)
++            b->trim+=DT*fmaxf(-.016f,fminf(.016f,.45f*error));
++        else
++#endif
++            b->trim+=0.20f*DT*error;
+ #else
+         fabsf(b->path)<0.15f && fabsf(b->speed)<0.15f) {
+         b->trim+=0.25f*DT*b->path;
+--- R22_User/main.c
++++ R23_User/main.c
+@@ -76,7 +76,7 @@
+     MX_FDCAN2_Init();
+ 
+     SBUS_Start();
+-    printf("\r\nFULL_FUNCTION_DEMO R22 | R41 balance + motion + ToF | FreeRTOS | CH6 arm | DMA %p\r\n",
++    printf("\r\nFULL_FUNCTION_DEMO R23 | R41 balance + motion + ToF | FreeRTOS | CH6 arm | DMA %p\r\n",
+            SBUS_GetRxBuffer());
+     printf("TOF: front=UART7/PE7 rear=USART10/PE2 115200 8N1; warning in all states except TRIPPED/STOP\r\n");
+     if ((uint32_t)SBUS_GetRxBuffer() < 0x24000000U ||
+--- R22_User/stand.c
++++ R23_User/stand.c
+@@ -667,14 +667,14 @@
+        tqraw is the driver-reported MIT torque code, with age per motor. */
+ #if defined(FIXED_R11) && !defined(FIXED_HOST)
+     snprintf(buf,sizeof(buf),
+-        "[R22] ms=%lu rc=%d ch2=%u ch4=%u v=%d w=%d x=%d ref=%d trim=%d comp=%d "
+-        "active=%d anchor=%d imu=%u tol=%u why=%s "
++        "[R23] ms=%lu rc=%d ch2=%u ch4=%u v=%d w=%d x=%d ref=%d trim=%d comp=%d "
++        "active=%d anchor=%d park=%u catch=%u imu=%u tol=%u why=%s "
+         "req=%d,%d,%d,%d,%d,%d tqraw=%u,%u,%u,%u,%u,%u age=%lu,%lu,%lu,%lu,%lu,%lu\r\n",
+         (unsigned long)now,rc_ok,(unsigned)(rc_ok?rc_frame.ch[1]:0),
+         (unsigned)(rc_ok?rc_frame.ch[3]:0),(int)(bal.speed*1000.f),
+         (int)(sample.imu.wz*1000.f),(int)(bal.path*1000.f),(int)(bal.iref*1000.f),
+         (int)(bal.trim*1000.f),(int)(bal.compensation*1000.f),bal.motion_used,bal.stop_anchor,
+-        (unsigned)imu_diag.fault,tolerant,tolerant_why,
++        bal.park_count,bal.catch_count,(unsigned)imu_diag.fault,tolerant,tolerant_why,
+         (int)(torque[LA]*1000.f),(int)(torque[LE]*1000.f),(int)(torque[LW]*1000.f),
+         (int)(torque[RA]*1000.f),(int)(torque[RE]*1000.f),(int)(torque[RW]*1000.f),
+         (unsigned)driver[LA].tq,(unsigned)driver[LE].tq,(unsigned)driver[LW].tq,
+@@ -990,6 +990,7 @@
+             if (i==RW) cap=R20_RIGHT_CAP;
+ #endif
+             if (wheel_recovery(&bal)) cap=driver[i].tmax/hub_scale(i);
++            if (bal.catch_ticks) cap=fminf(cap,PUSH_WHEEL_CAP);
+             if (torque[i]>cap) { torque[i]=cap; clipped=1; }
+             if (torque[i]< -cap) { torque[i]=-cap; clipped=1; }
+         }
+--- R22_User/stand.h
++++ R23_User/stand.h
+@@ -166,12 +166,17 @@
+     float impact_length, approach_speed, forward_g;
+     CurbMode curb;
+     int slow_hit, blocked, wheel_block, body_hit;
++    /* Ticks at 500 Hz. Cleared on each new HOLD. */
++    unsigned catch_ticks, neutral_ticks, catch_count, park_count;
+ #endif
+ } Balance;
+ 
+ #ifdef FULL_DEMO
+ /* 2 ms ticks, including a 60 ms lockout at the end. The diagonal
+    recovery needs an extra 100 ms to settle after staggered touchdown. */
++/* Physical N m per wheel for the push response only, including assist.
++   Collision and landing retain their own limits. */
++#define PUSH_WHEEL_CAP 1.15f
+ #define DROP_TICKS 200U
+ #define DROP_COOLDOWN 30U
+ #define DIAGONAL_TICKS 250U
+@@ -200,7 +205,7 @@
+ }
+ static inline int wheel_recovery(const Balance *b)
+ {
+-    return impact_drive(b) || edge_drive(b);
++    return impact_drive(b) || edge_drive(b) || b->catch_ticks;
+ }
+ #endif
+ 

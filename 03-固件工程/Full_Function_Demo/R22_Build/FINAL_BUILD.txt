@@ -1,0 +1,6 @@
+FINAL R22 = N_Build/Full_Function_Demo/Full_Function_Demo.hex
+Final Keil project: N_Build/Full_Function_Demo.uvprojx
+Final snapshot: N_Build/R22_User
+Current User matches final snapshot. Root R22_User and root Full_Function_Demo HEX are L INTERMEDIATE, not final.
+SHA-256: 7b597c2da1482a49ed2cb42c90d3cc8136733ad1218073fb17476e33a0a265a0
+Not flashed; real-machine acceptance pending.

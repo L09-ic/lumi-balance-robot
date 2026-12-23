@@ -1,0 +1,11 @@
+verify_motion_cmd.py exit=0
+verify_full_state.py exit=0
+verify_full_control.py exit=0
+verify_tof.py exit=0
+verify_full_handling.py exit=0
+verify_full_corners.py exit=0
+verify_full_braking.py exit=0
+verify_full_terrain.py exit=0
+verify_full_impacts.py exit=0
+verify_full_drops.py exit=0
+verify_full_drops.py --oblique exit=0

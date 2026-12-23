@@ -1,3 +1,22 @@
+# R23 松杆驻车与后推恢复（2026-12-23，未烧录）
+
+基于实车 R22-N，修正低速回中后停车参考持续跟随里程的问题。在常驻高度附近增加前后推扰恢复，短时提高轮端纠偏能力并降低位置回拉权重。保留原机械边界和偏航上限。原推扰 36/40，停车后短推 15/16，严格驻车 55/70。高位强推和非对称摩擦下的停稳仍有失败。Keil 全量构建 0 错误、0 警告。
+
+[R23 验证与剩余风险](../../docs/全功能R23验证.md) · [R23 HEX](R23_Build/Full_Function_Demo/Full_Function_Demo.hex) · [R23 构建信息](R23_Build/R23_build_info.txt) · [R22-N 到 R23 的差异](R23_Build/R23_changes.diff)
+
+---
+
+# R22 最终离线候选（N，2026-12-23）
+
+R22 原 40 组推扰 30→33 通过，无新增原矩阵失效；扩展相邻脉冲 23→26，无新增失效。N 高速制动相对 R21 距离差 -2.27～+0.45 mm，原功能回归全部通过（含 108/108 下阶），Keil 0 错误、0 警告。正式偏航仍 1.35 rad/s；2.00 未验收，真实慢退根因未确认（离线共模轮角/轮速偏差已复现）。本次未烧录实车，不等同实机验收。
+
+- 最终源码快照与 Keil 工程：[R22_Build/N_Build](R22_Build/N_Build/)
+- 最终 HEX：[Full_Function_Demo.hex](R22_Build/N_Build/Full_Function_Demo/Full_Function_Demo.hex)；SHA-256 `7b597c2da1482a49ed2cb42c90d3cc8136733ad1218073fb17476e33a0a265a0`
+- [验证报告](../../docs/全功能R22验证.md)、[最终构建指针](R22_Build/FINAL_BUILD.txt)
+- **R22_Build 根目录下旧 L 中间 HEX 不是最终 N；请使用 N_Build。**
+
+---
+
 # Full_Function_Demo R21 离线候选（2026-12-23）
 
 [完整 R21 验证报告](../../docs/全功能R21验证.md) · [R21 HEX](R21_Build/Full_Function_Demo/Full_Function_Demo.hex) · [R21 编译日志](R21_Build/R21.log) · [R20→R21 源码差异](R21_Build/R21_changes.diff)

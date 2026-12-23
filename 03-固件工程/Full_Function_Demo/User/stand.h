@@ -166,12 +166,17 @@ typedef struct {
     float impact_length, approach_speed, forward_g;
     CurbMode curb;
     int slow_hit, blocked, wheel_block, body_hit;
+    /* Ticks at 500 Hz. Cleared on each new HOLD. */
+    unsigned catch_ticks, neutral_ticks, catch_count, park_count;
 #endif
 } Balance;
 
 #ifdef FULL_DEMO
 /* 2 ms ticks, including a 60 ms lockout at the end. The diagonal
    recovery needs an extra 100 ms to settle after staggered touchdown. */
+/* Physical N m per wheel for the push response only, including assist.
+   Collision and landing retain their own limits. */
+#define PUSH_WHEEL_CAP 1.15f
 #define DROP_TICKS 200U
 #define DROP_COOLDOWN 30U
 #define DIAGONAL_TICKS 250U
@@ -200,7 +205,7 @@ static inline int impact_drive(const Balance *b)
 }
 static inline int wheel_recovery(const Balance *b)
 {
-    return impact_drive(b) || edge_drive(b);
+    return impact_drive(b) || edge_drive(b) || b->catch_ticks;
 }
 #endif
 

@@ -1,0 +1,11 @@
+verify_full_state 0
+verify_full_control 0
+verify_motion_cmd 0
+verify_tof 0
+verify_full_braking 0
+verify_full_impacts 0
+verify_full_corners 0
+verify_full_terrain 0
+verify_full_handling 0
+verify_full_drops 0
+oblique 0

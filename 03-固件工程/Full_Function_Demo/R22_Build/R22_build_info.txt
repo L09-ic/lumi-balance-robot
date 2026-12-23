@@ -1,0 +1,8 @@
+R22 offline candidate build
+Keil exit 0, 0 errors, 0 warnings
+HEX bytes: 237149
+Intel HEX records: 5273; all checksums valid; EOF exactly one
+Address range: 0x08000000..0x08014943
+Version string: FULL_FUNCTION_DEMO R22
+SHA-256: 51ed2659c96f9906b6edfc7cc3ea0eb795d30db161e6dc852c49b8434451d829
+Not flashed; not hardware verified.

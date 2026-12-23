@@ -667,14 +667,14 @@ static void aux_telemetry(uint32_t now)
        tqraw is the driver-reported MIT torque code, with age per motor. */
 #if defined(FIXED_R11) && !defined(FIXED_HOST)
     snprintf(buf,sizeof(buf),
-        "[R21] ms=%lu rc=%d ch2=%u ch4=%u v=%d w=%d x=%d ref=%d trim=%d comp=%d "
-        "active=%d anchor=%d imu=%u tol=%u why=%s "
+        "[R23] ms=%lu rc=%d ch2=%u ch4=%u v=%d w=%d x=%d ref=%d trim=%d comp=%d "
+        "active=%d anchor=%d park=%u catch=%u imu=%u tol=%u why=%s "
         "req=%d,%d,%d,%d,%d,%d tqraw=%u,%u,%u,%u,%u,%u age=%lu,%lu,%lu,%lu,%lu,%lu\r\n",
         (unsigned long)now,rc_ok,(unsigned)(rc_ok?rc_frame.ch[1]:0),
         (unsigned)(rc_ok?rc_frame.ch[3]:0),(int)(bal.speed*1000.f),
         (int)(sample.imu.wz*1000.f),(int)(bal.path*1000.f),(int)(bal.iref*1000.f),
         (int)(bal.trim*1000.f),(int)(bal.compensation*1000.f),bal.motion_used,bal.stop_anchor,
-        (unsigned)imu_diag.fault,tolerant,tolerant_why,
+        bal.park_count,bal.catch_count,(unsigned)imu_diag.fault,tolerant,tolerant_why,
         (int)(torque[LA]*1000.f),(int)(torque[LE]*1000.f),(int)(torque[LW]*1000.f),
         (int)(torque[RA]*1000.f),(int)(torque[RE]*1000.f),(int)(torque[RW]*1000.f),
         (unsigned)driver[LA].tq,(unsigned)driver[LE].tq,(unsigned)driver[LW].tq,
@@ -990,6 +990,7 @@ static void step(uint32_t now)
             if (i==RW) cap=R20_RIGHT_CAP;
 #endif
             if (wheel_recovery(&bal)) cap=driver[i].tmax/hub_scale(i);
+            if (bal.catch_ticks) cap=fminf(cap,PUSH_WHEEL_CAP);
             if (torque[i]>cap) { torque[i]=cap; clipped=1; }
             if (torque[i]< -cap) { torque[i]=-cap; clipped=1; }
         }

@@ -1,0 +1,68 @@
+--- R21_User/balance.c
++++ R22_User/balance.c
+@@ -591,6 +591,16 @@
+ #endif
+     roll=275*a->roll+5.5f*a->wx;
+ #ifdef FULL_DEMO
++    /* Rate-dependent return damping: blend, rather than switch, at the
++       approach/return boundary. Preserve the normal 15 N force bound. */
++    if (!starting && !b->impact && !b->drop_ticks &&
++        fabsf(b->leg_cmd-.150f)<.010f && fabsf(b->leg_rate)<.005f &&
++        fabsf(b->speed_cmd)<1.2f && fabsf(b->turn_cmd)<.05f && a->roll*a->wx<0.f) {
++        float w=assist_fraction((fabsf(a->wx)-.25f)/.35f);
++        roll+=(w*(120.f*a->roll+15.f*a->wx-roll));
++    }
++#endif
++#ifdef FULL_DEMO
+     /* Share vertical load according to actual lateral acceleration.
+        Leave the R41 standing law and total roll force limit unchanged. */
+     if (b->motion_used)
+@@ -701,11 +711,21 @@
+             if (i%3==2) continue;
+             sign=s->pos[i]>=0.f?1.f:-1.f;
+             q=sign*s->pos[i]; dq=sign*s->vel[i];
+-            predict=q+.040f*dq;
+-            if (dq>0.f && predict>78.f*DEG)
+-                out[i]-=sign*limit(16.f*(predict-78.f*DEG),.65f);
+-            else if (dq<0.f && predict<33.f*DEG)
+-                out[i]+=sign*limit(16.f*(33.f*DEG-predict),.65f);
++            /* Keep the R21 restoring contribution during high speed
++               centered-stick braking. Blend only the R22 increment. */
++            float p21=q+.040f*dq, t21=0.f, t22=0.f, w=1.f;
++            predict=q+.060f*dq;
++            if (dq>0.f && p21>78.f*DEG)
++                t21=-sign*limit(16.f*(p21-78.f*DEG),.65f);
++            else if (dq<0.f && p21<33.f*DEG)
++                t21=sign*limit(16.f*(33.f*DEG-p21),.65f);
++            if (dq>0.f && predict>76.f*DEG)
++                t22=-sign*limit(22.f*(predict-76.f*DEG),1.00f);
++            else if (dq<0.f && predict<35.f*DEG)
++                t22=sign*limit(22.f*(35.f*DEG-predict),1.00f);
++            if (b->motion_used && fabsf(b->stick_speed)<.03f)
++                w=assist_fraction((1.20f-fabsf(b->speed))/.40f);
++            out[i]+=t21+w*(t22-t21);
+         }
+     }
+ #endif
+--- R21_User/main.c
++++ R22_User/main.c
+@@ -76,7 +76,7 @@
+     MX_FDCAN2_Init();
+ 
+     SBUS_Start();
+-    printf("\r\nFULL_FUNCTION_DEMO R21 | R41 balance + motion + ToF | FreeRTOS | CH6 arm | DMA %p\r\n",
++    printf("\r\nFULL_FUNCTION_DEMO R22 | R41 balance + motion + ToF | FreeRTOS | CH6 arm | DMA %p\r\n",
+            SBUS_GetRxBuffer());
+     printf("TOF: front=UART7/PE7 rear=USART10/PE2 115200 8N1; warning in all states except TRIPPED/STOP\r\n");
+     if ((uint32_t)SBUS_GetRxBuffer() < 0x24000000U ||
+--- R21_User/stand.c
++++ R22_User/stand.c
+@@ -667,7 +667,7 @@
+        tqraw is the driver-reported MIT torque code, with age per motor. */
+ #if defined(FIXED_R11) && !defined(FIXED_HOST)
+     snprintf(buf,sizeof(buf),
+-        "[R21] ms=%lu rc=%d ch2=%u ch4=%u v=%d w=%d x=%d ref=%d trim=%d comp=%d "
++        "[R22] ms=%lu rc=%d ch2=%u ch4=%u v=%d w=%d x=%d ref=%d trim=%d comp=%d "
+         "active=%d anchor=%d imu=%u tol=%u why=%s "
+         "req=%d,%d,%d,%d,%d,%d tqraw=%u,%u,%u,%u,%u,%u age=%lu,%lu,%lu,%lu,%lu,%lu\r\n",
+         (unsigned long)now,rc_ok,(unsigned)(rc_ok?rc_frame.ch[1]:0),

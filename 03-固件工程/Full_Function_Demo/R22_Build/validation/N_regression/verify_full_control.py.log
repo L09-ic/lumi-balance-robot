@@ -1,0 +1,171 @@
+gcc: E:\app\dev c++\Dev-Cpp\MinGW64\bin\gcc.exe
+Built R30, FULL_DEMO and no-FULL_DEMO controller DLLs in:
+  C:\Users\Logic\Desktop\轮腿机器人调试\99-临时文件\verify_full_control_20261223_225425_18948_0
+R30 defines: FIXED_DIRECT FIXED_FAST FIXED_NO_RUN_ENVELOPE FIXED_R17 FIXED_R19 FIXED_R20 FIXED_R21 FIXED_R22 FIXED_R27 FIXED_R28 FIXED_R29 FIXED_R30
+
+==============================================================================
+A. Zero-command R30 equivalence: explicit MotionCmd{0,0,0.120,0}
+==============================================================================
+48 random running states (leg 115..125 mm, pitch/roll/theta, hip/wheel rates):
+  max |R30 - FULL_DEMO| raw torque : 0.000e+00 N m
+  max internal field difference    : 0.000e+00
+8 new-height states (leg 145..153 mm, explicit leg=0.120):
+  max |R30 - FULL_DEMO| raw torque : 0.000e+00 N m
+  max internal field difference    : 0.000e+00
+8 starting-frame states (starting=1, envelope active):
+  max |R30 - FULL_DEMO| raw torque : 0.000e+00 N m
+Controller built WITHOUT FULL_DEMO vs R30 (64 states, explicit 0.120):
+  max torque difference            : 0.000e+00 N m
+
+==============================================================================
+A2. NULL/default command: leg_cmd = 0.150 (MOTION_LEG_CENTER)
+==============================================================================
+120 mm stance (l=0.120000 m):
+  force: R30(0.120)=15.493 N -> NULL(0.150)=40.993 N (dF=+25.500 N)
+  NULL out   = -2.00000 +2.00000 +0.00000 -2.00000 +2.00000 +0.00000
+  explicit150= -2.00000 +2.00000 +0.00000 -2.00000 +2.00000 +0.00000
+  R30(0.120) = -0.99981 +0.99981 +0.00000 -0.99981 +0.99981 +0.00000
+  max |NULL - explicit 0.150| = 0.000e+00; |NULL - closed-form| = 0.000e+00 N m
+  |NULL - R30 explicit 0.120| = 1.000e+00 N m (now intentionally nonzero)
+150 mm stance (l=0.150000 m):
+  force: R30(0.120)=0.000 N -> NULL(0.150)=15.493 N (dF=+15.493 N)
+  NULL out   = -1.04209 +1.04209 +0.00000 -1.04209 +1.04209 +0.00000
+  explicit150= -1.04209 +1.04209 +0.00000 -1.04209 +1.04209 +0.00000
+  R30(0.120) = +0.00000 +0.00000 +0.00000 +0.00000 +0.00000 +0.00000
+  max |NULL - explicit 0.150| = 0.000e+00; |NULL - closed-form| = 9.694e-07 N m
+  |NULL - R30 explicit 0.120| = 1.042e+00 N m (now intentionally nonzero)
+  starting=1 at 150 mm: accepted by R30 and FULL; NULL leg_cmd=0.150, outputs match starting=0
+leg=0.200 m at 150 mm stance: force=45.000 N (R30 0.120 baseline force=0.000 N)
+  out = -2.00000 +2.00000 +0.00000 -2.00000 +2.00000 +0.00000; max |FULL - closed-form| = 0.000e+00 N m
+
+==============================================================================
+B. Motion command effects (speed / turn / leg / limits / sanitising)
+==============================================================================
+Baseline upright R30 explicit leg=0.120: out = -0.9998 +0.9998 +0.0000 -0.9998 +0.9998 +0.0000 N m
+FULL NULL / explicit leg=0.150:     out = -2.0000 +2.0000 +0.0000 -2.0000 +2.0000 +0.0000 N m
+NULL command defaults: speed=0 turn=0 leg=0.150 rate=0 -> OK
+Speed command +0.50 m/s (first step):
+  iref = 0.001000 m (expected 0.001000, +1.000 mm/step)
+  x[3] bias = -0.95*0.50 = -0.475 m/s; predicted output delta from R30:
+  out(FULL) = -0.96588 +1.03375 -0.39812 -0.96588 +1.03375 -0.39812
+  out(R30)  = -0.99981 +0.99981 +0.00000 -0.99981 +0.99981 +0.00000
+  out(pred) = -0.96588 +1.03375 -0.39812 -0.96588 +1.03375 -0.39812
+  max |FULL - closed-form prediction| = 3.960e-08 N m
+  100 steps at 0.50 m/s: iref=0.1000 m, path/speed match R30; OK
+Speed command +3.00 m/s from rest (first step):
+  raw predicted = -0.7962 +1.2034 -2.3887 -0.7962 +1.2034 -2.3887
+  clipped predict= -0.7962 +1.2034 -0.6000 -0.7962 +1.2034 -0.6000
+  measured       = -0.7962 +1.2034 -0.6000 -0.7962 +1.2034 -0.6000
+  max error = 2.384e-08 N m; both wheel outputs at -0.60 cap: True
+Turn command +0.50 rad/s (first step):
+  yawref = 0.001000 rad; yaw term -0.00000 -> 0.05790 rad (limit 0.36)
+  wheels: LW -0.05790 RW 0.05790, diff RW-LW = +0.11580 (2*dyaw = +0.11580)
+  joint outputs unchanged: max |delta| = 0.000e+00
+  max |FULL - closed-form prediction| = 3.446e-10 N m
+Turn from yaw=0.8 rad with turn=+1.5 rad/s:
+  yaw term -0.32000 -> 0.03250; wheel diff +0.06500 (expected +0.06500)
+Yaw limit: yaw=0.85, turn=-1.5 -> yaw term clamped to -0.31250 (R30 -0.34000)
+  wheels LW 0.31250 RW -0.31250; max prediction error 9.537e-09 N m
+Leg command checks (l = 0.120000 m, force@120mm = 15.493 N):
+  leg=0.105 m rate=+0.00 m/s -> force=  2.74 N (dF=-12.75 N), LA=-0.1770 LE=+0.1770, max err=3.28e-08, finite=True, within caps=True
+  leg=0.130 m rate=+0.00 m/s -> force= 23.99 N (dF= +8.50 N), LA=-1.5483 LE=+1.5483, max err=1.91e-07, finite=True, within caps=True
+  leg=0.145 m rate=+0.00 m/s -> force= 36.74 N (dF=+21.25 N), LA=-2.0000 LE=+2.0000, max err=0.00e+00, finite=True, within caps=True
+    -> joint force saturates at +/-2.00 N m as predicted
+  leg=0.160 m rate=+0.00 m/s -> force= 45.00 N (dF=+29.51 N), LA=-2.0000 LE=+2.0000, max err=0.00e+00, finite=True, within caps=True
+    -> force clamped at 45 N; joints saturate at +/-2.00 N m
+  leg=0.120 m rate=+0.07 m/s -> force= 18.15 N (dF= +2.66 N), LA=-1.1715 LE=+1.1715, max err=4.57e-08, finite=True, within caps=True
+  leg=0                                  -> leg_cmd=0.150, outputs match explicit 0.150
+  leg=0.100 (below 0.105 min)            -> leg_cmd=0.150, outputs match explicit 0.150
+  leg=0.201 (above 0.200 max)            -> leg_cmd=0.150, outputs match explicit 0.150
+  leg=0.210 (out of range)               -> leg_cmd=0.150, outputs match explicit 0.150
+  NaN speed/turn/leg_rate + leg=0        -> leg_cmd=0.150, outputs match explicit 0.150
+All motion outputs finite and inside 2.0/0.60 N m caps: OK
+  NOTE: FIXED_R24 is not in R30's define set (withdrawn in R26);
+        the deadband block is compiled out and was left untouched.
+
+==============================================================================
+C. R5: standstill parity, post-motion near_origin/crawl, trim, assist, load
+==============================================================================
+Forced loaded state (load=0.06, load_magnitude=0.06, settle=1, crawl=0.05):
+  near_origin R30=1.000000 FULL=1.000000 (expected 1.0)
+  outputs R30 = -1.00643 +0.99320 +0.11957 -1.00643 +0.99320 +0.11957
+  outputs FULL= -1.00643 +0.99320 +0.11957 -1.00643 +0.99320 +0.11957
+  max |R30-FULL| torque = 0.000e+00; fields: trim 0.000e+00 crawl 0.000e+00 comp 0.000e+00
+Same state with load_magnitude=0.01 (near_origin disabled):
+  near_origin R30=0.000000 FULL=0.000000 (expected 0.0)
+  outputs R30 = -1.00561 +0.99402 +0.12496 -1.00561 +0.99402 +0.12496
+  outputs FULL= -1.00561 +0.99402 +0.12496 -1.00561 +0.99402 +0.12496
+  max |R30-FULL| torque = 0.000e+00; hi-vs-lo output delta = 5.390e-03
+Trim learning (path=0.020 m, ramp=1, unclipped):
+  zero cmd: R30 trim=8.000e-06, FULL trim=8.000e-06 (expected +8.0e-06)
+  FULL speed=0.5: trim=0.000e+00 (frozen); turn=0.5: trim=0.000e+00 (frozen)
+  -> near_origin, crawl term and trim learning all active and equal at rest;
+     trim learning frozen while |speed_cmd| or |turn_cmd| > STILL threshold.
+After 250 ms quiet: reference reset at 3.199 m, trim learning resumed
+fixed_assist in pure standstill (motion_used=0):
+  R30  assist delta = +0.00000 +0.00000 +0.03000 +0.00000 +0.00000 +0.00000
+  FULL assist delta = +0.00000 +0.00000 +0.03000 +0.00000 +0.00000 +0.00000
+  max |delta R30-FULL| = 0.000e+00; max |delta| = 3.000e-02 N m
+fixed_assist in motion mode (speed_cmd=0.5, motion_used=1):
+  R30  assist delta = +0.00000 +0.00000 -0.03000 +0.00000 +0.00000 -0.03000
+  FULL assist delta = +0.00000 +0.00000 -0.03000 +0.00000 +0.00000 -0.03000
+  max |delta R30-FULL| = 0.000e+00; max |delta| = 3.000e-02 N m
+  state after: request=0.0717, assist_state=0.0300, slow_speed=0.0000, rolling=0.0000
+  -> assist active in motion mode and identical to R30's assist law
+     (slow_speed/rolling stay 0 here because sample wheel speed is 0).
+
+==============================================================================
+D. 10 x 7 s zero-command sequences (explicit leg=0.120 vs R41)
+==============================================================================
+Mode: MuJoCo closed loop (direct balance_step, explicit leg=0.120, R41 assist + sync + wheel caps)
+  base                     raw 0.00e+00  sent 0.00e+00  fields 0.00e+00  near 0.0000  |load|max 0.000  trim -9.29e-08  path -0.0 mm  speed +0.0 mm/s
+  pitch+3                  raw 0.00e+00  sent 0.00e+00  fields 0.00e+00  near 0.0000  |load|max 0.000  trim -2.96e-04  path -0.1 mm  speed +0.4 mm/s
+  pitch-3                  raw 0.00e+00  sent 0.00e+00  fields 0.00e+00  near 0.0000  |load|max 0.000  trim +2.96e-04  path +0.1 mm  speed -0.4 mm/s
+  theta+3                  raw 0.00e+00  sent 0.00e+00  fields 0.00e+00  near 0.0000  |load|max 0.003  trim +4.33e-03  path +2.0 mm  speed -6.0 mm/s
+  theta-3                  raw 0.00e+00  sent 0.00e+00  fields 0.00e+00  near 0.0000  |load|max 0.003  trim -3.06e-03  path -1.4 mm  speed +4.3 mm/s
+  push4N@3.2s              raw 0.00e+00  sent 0.00e+00  fields 0.00e+00  near 0.1252  |load|max 0.037  trim +1.69e-02  path +19.0 mm  speed -34.8 mm/s
+  fric0.15                 raw 0.00e+00  sent 0.00e+00  fields 0.00e+00  near 0.0000  |load|max 0.000  trim +5.49e-07  path +0.0 mm  speed +0.0 mm/s
+  fric-mix+pitch+3         raw 0.00e+00  sent 0.00e+00  fields 0.00e+00  near 0.0000  |load|max 0.000  trim -6.13e-03  path -7.0 mm  speed -5.8 mm/s
+  fric0.15+push@3.2s       raw 0.00e+00  sent 0.00e+00  fields 0.00e+00  near 0.1209  |load|max 0.037  trim +2.77e-02  path +33.4 mm  speed -61.5 mm/s
+  fric0.15+pitch-3+roll1   raw 0.00e+00  sent 0.00e+00  fields 0.00e+00  near 0.0000  |load|max 0.006  trim +3.64e-03  path +4.1 mm  speed +3.1 mm/s
+Summary over 10 x 3500 steps:
+  max raw  |R41-FULL|      : 0.000e+00 N m
+  max sent |R41-FULL|      : 0.000e+00 N m
+  max internal field diff  : 0.000e+00
+  max end field diff       : 0.000e+00
+  max near_origin (R41)    : 0.125241  (max FULL 0.125241)
+  max |load_magnitude|     : 0.036637  (near_origin gate is > 0.022)
+  trim at end: -9.29e-08, -2.96e-04, +2.96e-04, +4.33e-03, -3.06e-03, +1.69e-02, +5.49e-07, -6.13e-03, +2.77e-02, +3.64e-03
+  -> R41 near_origin/crawl/trim/load/compensation all matched; near_origin active in closed-loop runs.
+
+==============================================================================
+E. 3.0 m/s steady state @150 mm, R12 motion mode: x[2] = clip(path-iref, 0.36)
+==============================================================================
+Steady 3.0 m/s state @150 mm: speed=3.00000 m/s, motion_used=1, near_origin=0.0, trim=0.0e+00, blend=1.0000, iref=1.192 m, path=1.200 m
+  path-iref=-0.360 m -> x[2]=-0.3600 m -> outputs -1.0326 +1.0515 -0.1226 -1.0326 +1.0515 -0.1226; max |FULL - closed-form| = 9.69e-07
+  path-iref=-0.360 m -> x[2]=-0.3600 m -> outputs -1.0326 +1.0515 -0.1226 -1.0326 +1.0515 -0.1226; max |FULL - closed-form| = 9.69e-07
+  path-iref=-0.300 m -> x[2]=-0.3000 m -> outputs -1.0357 +1.0485 -0.0809 -1.0357 +1.0485 -0.0809; max |FULL - closed-form| = 1.00e-06
+  path-iref=-0.150 m -> x[2]=-0.1500 m -> outputs -1.0432 +1.0409 +0.0236 -1.0432 +1.0409 +0.0236; max |FULL - closed-form| = 1.02e-06
+  path-iref=+0.150 m -> x[2]=+0.1500 m -> outputs -1.0584 +1.0258 +0.2326 -1.0584 +1.0258 +0.2326; max |FULL - closed-form| = 9.90e-07
+  path-iref=+0.300 m -> x[2]=+0.3000 m -> outputs -1.0660 +1.0182 +0.3370 -1.0660 +1.0182 +0.3370; max |FULL - closed-form| = 1.02e-06
+  path-iref=+0.360 m -> x[2]=+0.3600 m -> outputs -1.0690 +1.0151 +0.3788 -1.0690 +1.0151 +0.3788; max |FULL - closed-form| = 9.95e-07
+  path-iref=+0.360 m -> x[2]=+0.3600 m -> outputs -1.0690 +1.0151 +0.3788 -1.0690 +1.0151 +0.3788; max |FULL - closed-form| = 9.95e-07
+  error -0.50 vs -1.00 -> identical outputs (max diff 0.00e+00 N m)
+  error +0.50 vs +1.00 -> identical outputs (max diff 0.00e+00 N m)
+  note: +-0.30 gives x[2]=+-0.30 (not clipped); saturation starts beyond |path-iref|=0.36.
+  x[2] -0.1500 -> -0.3000 (dx2=-0.1500): measured delta [+0.00758 +0.00758 -0.10447 +0.00758 +0.00758 -0.10447], predicted [+0.00758 +0.00758 -0.10447 +0.00758 +0.00758 -0.10447], max err 7.99e-08
+  x[2] -0.3000 -> -0.3600 (dx2=-0.0600): measured delta [+0.00303 +0.00303 -0.04179 +0.00303 +0.00303 -0.04179], predicted [+0.00303 +0.00303 -0.04179 +0.00303 +0.00303 -0.04179], max err 3.40e-08
+  x[2] +0.1500 -> +0.3000 (dx2=+0.1500): measured delta [-0.00758 -0.00758 +0.10447 -0.00758 -0.00758 +0.10447], predicted [-0.00758 -0.00758 +0.10447 -0.00758 -0.00758 +0.10447], max err 3.33e-08
+  x[2] +0.3000 -> +0.3600 (dx2=+0.0600): measured delta [-0.00303 -0.00303 +0.04179 -0.00303 -0.00303 +0.04179], predicted [-0.00303 -0.00303 +0.04179 -0.00303 -0.00303 +0.04179], max err 7.92e-08
+  seeded trim=0.05 in motion mode -> trim=0.0e+00, output identical to trim=0 (x[2] uses path-iref only)
+  fixed_load compensation in motion mode: seeded load=0.10 -> load=0.0945 compensation=0.08978; wheel output shift vs load=0 = +0.08978 N m (= dcomp +0.08978)
+Perturbed steady state @150 mm (pitch=+5.7 deg, path-iref=+1.00 m, speed=3.0 m/s):
+  x[2]=+0.3600 m; outputs [-0.9231 +1.1611 +0.6000 -0.9231 +1.1611 +0.6000]; max |FULL - closed-form| = 1.00e-06 N m
+  -> wheel outputs still capped at +0.60 N m; joints within 2.0 N m.
+  -> R12 motion mode: x[2]=clip(path-iref, 0.36), no 2.3x/near_origin/trim;
+     fixed_load compensation applied (comp=-0.00000), saturates at |err|>0.36.
+
+==============================================================================
+ALL CHECKS PASSED in 8.9 s
+==============================================================================
+Temp build directory removed: C:\Users\Logic\Desktop\轮腿机器人调试\99-临时文件\verify_full_control_20261223_225425_18948_0
