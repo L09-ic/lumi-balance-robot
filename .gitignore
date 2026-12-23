@@ -56,6 +56,13 @@ __pycache__/
 /tmpvjixvqny/
 /04-工具/build_logs/
 
+# ---------- 仿真/验证的压缩原始轨迹（单个可达几十 MB，可重新生成）----------
+**/validation/**/*.gz
+
+# ---------- 验证过程中的临时编译目录 ----------
+**/validation/**/tmp*/
+**/validation/**/run/
+
 # ---------- 系统 / 编辑器 ----------
 Thumbs.db
 desktop.ini

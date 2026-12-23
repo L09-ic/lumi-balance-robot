@@ -164,7 +164,58 @@ int main(void)
         CHECK(n*m.cmd.speed<0.f, "near-stop reversal %g",m.cmd.speed);
     }
 
-    /* Full left/right turn at rest: +1.05 rad/s at raw low, -1.05 at raw high. */
+    /* Jitter around a held demand must not feed the ramp. A genuine
+       adjustment still follows the stick, with a bounded offset. */
+    for (n=-1; n<=1; n+=2) {
+        float held, expected;
+        int raw = mid + n*300;
+        int i;
+        motion_init(&m);
+        frame(&f, raw, mid, mid);
+        steps(&m, &f, 1, 1, 2500);
+        held=m.target_speed;
+        for (i=0; i<100; ++i) {
+            frame(&f, raw+(i%2 ? 10 : -10), mid, mid);
+            steps(&m, &f, 1, 1, 7);
+            CHECK(m.target_speed==held && m.cmd.speed==held, "throttle jitter %g",m.cmd.speed);
+        }
+        frame(&f, raw+25*n, mid, mid);
+        steps(&m, &f, 1, 1, 400);
+        expected=held*(300-db+25)/(300-db);
+        CHECK(n*(m.target_speed-held)>.05f && fabsf(m.target_speed-expected)<.041f,
+              "small throttle change %g", m.target_speed);
+        frame(&f, n>0 ? rev : fwd, mid, mid);
+        steps(&m, &f, 1, 1, 1);
+        CHECK(n*m.target_speed == -MOTION_SPEED_MAX, "immediate reversal");
+        steps(&m, &c, 1, 1, 1);
+        CHECK(m.filtered_speed==0.f && m.stick_speed==0.f && m.target_speed==0.f,
+              "immediate release");
+        steps(&m, &f, 1, 1, 1);
+        steps(&m, &f, 0, 1, 1);
+        CHECK(!m.filtered_speed && !m.stick_speed, "RC loss clears filter");
+    }
+    /* Check independent measured and commanded height sources. A single
+       shorter/longer leg must derate even before reaching the speed cap. */
+    for (n=0; n<7; ++n) {
+        float rate;
+        motion_init(&m);
+        frame(&f, fwd, mid, mid);
+        m.feedback=1;
+        m.cmd.speed=m.measured_speed=.4f;
+        m.accel=MOTION_DRIVE_ACCEL;
+        if (n==1) m.shortest=.120f;
+        if (n==2) m.longest=.185f;
+        if (n==3) m.cmd.leg=m.leg_setpoint=.120f;
+        if (n==4) m.cmd.leg=m.leg_setpoint=.185f;
+        if (n==5) m.shortest=.130f;
+        if (n==6) m.longest=.175f;
+        motion_update(&m, &f, 1, 1, .002f);
+        rate=(m.cmd.speed-.4f)/.002f;
+        CHECK(fabsf(rate-(n==0 ? .42f : n>=5 ? .3675f : .21f))<.0001f,
+              "height-dependent drive %d %g",n,rate);
+    }
+
+    /* Full left/right turn at rest: raw low is positive, raw high negative. */
     frame(&f, mid, lo, mid);
     motion_init(&m);
     steps(&m, &f, 1, 1, 1000);
@@ -246,14 +297,14 @@ int main(void)
         CHECK(!m.brake_slope && !m.feedback && m.cmd.speed==0.f, "disarm reset");
     }
 
-    /* Mid-speed point of the 150 mm envelope: 1.0 m/s -> cap 0.89 rad/s. */
+    /* Mid-speed point of the 150 mm envelope: 1.0 m/s, partial low-speed boost. */
     {
         int raw_v1 = mid + db + (int)((MOTION_RAW_MAX - mid - db) * (1.0f / MOTION_SPEED_MAX));
         frame(&f, raw_v1, lo, mid);
         motion_init(&m);
         steps(&m, &f, 1, 1, 4500);
         CHECK(fabsf(m.cmd.speed - 1.0f) < 0.01f, "mid-speed target %g", m.cmd.speed);
-        CHECK(fabsf(m.cmd.turn - (MOTION_TURN_MAX - MOTION_TURN_DERATE)) < 0.02f,
+        CHECK(fabsf(m.cmd.turn - (MOTION_TURN_BASE - MOTION_TURN_DERATE + (MOTION_TURN_MAX-MOTION_TURN_BASE)/3.f)) < 0.02f,
               "turn cap at 1 m/s %g", m.cmd.turn);
     }
 
@@ -299,7 +350,7 @@ int main(void)
     /* run=0 ramps back to rest; invalid link in run keeps leg, zeros v/w. */
     frame(&f, fwd, lo, hi);
     motion_init(&m);
-    steps(&m, &f, 1, 1, 1000);
+    steps(&m, &f, 1, 1, 1750);  /* allow for 185 mm drive ramp */
     CHECK(m.cmd.speed > 0.6f && m.cmd.leg > 0.13f, "before stop");
     steps(&m, &f, 1, 0, 1000);
     CHECK(m.cmd.speed == 0.0f && m.cmd.turn == 0.0f && m.cmd.leg == MOTION_LEG_CENTER,
@@ -330,7 +381,7 @@ int main(void)
     motion_init(&m);
     steps(&m, &f, 1, 1, 4500);
     CHECK(fabsf(m.cmd.speed - 1.2f) < 1e-5f, "fwd endpoint at upper height");
-    CHECK(fabsf(m.cmd.turn + (MOTION_TURN_MAX-1.2f*MOTION_TURN_DERATE)*0.65f) < 1e-5f, "raw max -> -turn cap at speed");
+    CHECK(fabsf(m.cmd.turn + (MOTION_TURN_BASE-1.2f*MOTION_TURN_DERATE+.2f*(MOTION_TURN_MAX-MOTION_TURN_BASE))*0.65f) < 1e-5f, "raw max -> -turn cap at speed");
     CHECK(fabsf(m.cmd.leg - MOTION_LEG_MAX_MOVING) < 1e-6f, "raw max -> leg max");
 
     if (failures == 0)

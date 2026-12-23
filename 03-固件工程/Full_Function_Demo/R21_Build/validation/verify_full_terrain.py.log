@@ -1,0 +1,26 @@
+C:\Users\Logic\Desktop\杞吙鏈哄櫒浜鸿皟璇昞99-涓存椂鏂囦欢\tmpj5eb104o
+drag_full      t=25.00 vpk=3.133 pitch=5.59 roll=0.18 margin= 6.65 leg=146.5..150.4 tail=0.059 mode=0 tol=0 stops=0.0
+  rollback=0.1 mm, final body span=4.00 mm
+drag_reverse   t=25.00 vpk=3.136 pitch=5.57 roll=0.18 margin= 6.68 leg=146.5..150.4 tail=0.056 mode=0 tol=0 stops=0.0
+  rollback=0.1 mm, final body span=4.05 mm
+drag_patch     t=17.00 vpk=0.812 pitch=4.99 roll=1.26 margin=19.15 leg=143.9..155.0 tail=0.055 mode=0 tol=0 stops=0.0
+  rollback=2.7 mm, final body span=2.81 mm
+full           t=21.00 vpk=3.148 pitch=1.55 roll=0.15 margin= 2.92 leg=144.8..151.4 tail=0.011 mode=0 tol=0 stops=0.0
+  rollback=1.9 mm, final body span=0.33 mm
+reverse        t=21.00 vpk=3.148 pitch=1.63 roll=0.15 margin= 2.91 leg=144.8..151.5 tail=0.014 mode=0 tol=0 stops=0.0
+  rollback=2.0 mm, final body span=0.44 mm
+patch          t=14.00 vpk=0.825 pitch=0.32 roll=0.55 margin=15.37 leg=144.8..153.0 tail=0.010 mode=0 tol=0 stops=0.0
+patch10        t=14.00 vpk=0.817 pitch=1.20 roll=2.16 margin=15.45 leg=137.1..155.0 tail=0.009 mode=0 tol=0 stops=0.0
+range          t=10.00 vpk=0.014 pitch=0.06 roll=0.01 margin= 4.73 leg=103.2..201.9 tail=0.014 mode=0 tol=0 stops=0.0
+high_drive     t=20.00 vpk=1.220 pitch=0.42 roll=0.10 margin= 4.54 leg=144.8..201.9 tail=0.013 mode=0 tol=0 stops=0.0
+low_drive      t=20.00 vpk=1.206 pitch=0.19 roll=0.05 margin= 2.46 leg=103.2..151.0 tail=0.009 mode=0 tol=0 stops=0.0
+full_turn      t=20.00 vpk=3.154 pitch=1.16 roll=0.17 margin= 2.95 leg=144.8..151.2 tail=0.015 mode=0 tol=0 stops=0.0
+reversal       t=37.00 vpk=3.096 pitch=1.44 roll=0.15 margin= 3.00 leg=144.8..151.4 tail=0.012 mode=0 tol=0 stops=0.0
+fast_lower     t=27.00 vpk=3.096 pitch=0.30 roll=0.07 margin= 2.39 leg=117.6..151.0 tail=0.010 mode=0 tol=0 stops=0.0
+fast_raise     t=27.00 vpk=3.096 pitch=0.41 roll=0.10 margin= 4.97 leg=144.8..187.5 tail=0.013 mode=0 tol=0 stops=0.0
+patch15        t=14.00 vpk=0.818 pitch=1.29 roll=1.85 margin=13.67 leg=136.1..157.1 tail=0.010 mode=0 tol=0 stops=0.0
+patch20        t=14.00 vpk=0.817 pitch=0.88 roll=2.35 margin=12.69 leg=140.9..159.5 tail=0.014 mode=0 tol=0 stops=0.0
+patch_full     t=21.00 vpk=2.871 pitch=1.95 roll=2.17 margin= 3.04 leg=136.9..156.0 tail=0.015 mode=0 tol=0 stops=0.0
+low_mu         t=21.00 vpk=3.148 pitch=1.70 roll=0.15 margin= 2.91 leg=144.8..151.5 tail=0.010 mode=0 tol=0 stops=0.0
+start120       t=17.00 vpk=3.076 pitch=1.70 roll=0.16 margin= 2.81 leg=117.5..156.2 tail=0.012 mode=0 tol=0 stops=0.0
+PASS 19 firmware closed-loop cases

@@ -59,7 +59,7 @@ void motion_init(MotionState *m)
     if (m == NULL) return;
     m->accel = m->risk = m->measured_speed = 0.f;
     m->feedback = 0;
-    m->stick_speed = 0.f;
+    m->stick_speed = m->filtered_speed = 0.f;
     m->brake_slope = 0.f;
     m->shortest = m->longest = MOTION_LEG_CENTER;
     m->cmd.speed = 0.0f;
@@ -95,6 +95,34 @@ void motion_observe(MotionState *m, const Balance *b, const Sample *s, const flo
         risk = fmaxf(risk, (fabsf(out[i])/JOINT_CAP - 0.85f)/0.15f);
     }
     m->risk = fmaxf(m->risk*0.992f, clampf(risk, 0.f, 1.f));
+}
+
+/* Filter the pilot input only. Never retain the previous demand through
+ * neutral, a direction change, loss of RC or a deliberate large move.
+ * The sliding band moves just enough to follow a slow change in CH2. */
+static float throttle(MotionState *m, float request, float dt)
+{
+    float band;
+    if (request*m->stick_speed <= 0.f || fabsf(request) >= MOTION_SPEED_MAX ||
+        fabsf(request-m->stick_speed) >= MOTION_THROTTLE_STEP) {
+        m->filtered_speed = request;
+        return request;
+    }
+    m->filtered_speed += dt/(MOTION_THROTTLE_TAU+dt)*(request-m->filtered_speed);
+    band = fminf(MOTION_THROTTLE_BAND, .25f*fabsf(m->filtered_speed));
+    return clampf(m->stick_speed, m->filtered_speed-band, m->filtered_speed+band);
+}
+
+/* Use whichever leg has less travel, including a pending height change.
+ * Attenuate only increasing speed. Keep braking and crossing zero prompt. */
+static float drive_scale(const MotionState *m)
+{
+    float lo = fminf(m->shortest, fminf(m->target_leg, m->cmd.leg));
+    float hi = fmaxf(m->longest, fmaxf(m->target_leg, m->cmd.leg));
+    float low = (MOTION_ACCEL_LEG_LOW-lo)/(MOTION_ACCEL_LEG_LOW-MOTION_LEG_MIN_MOVING);
+    float high = (hi-MOTION_ACCEL_LEG_HIGH)/(MOTION_LEG_MAX_MOVING-MOTION_ACCEL_LEG_HIGH);
+    float edge = clampf(fmaxf(low, high), 0.f, 1.f);
+    return 1.f-(1.f-MOTION_EDGE_ACCEL_SCALE)*edge*edge;
 }
 
 /* Limit the increase of acceleration. A release or reversal never adds
@@ -148,17 +176,21 @@ static float drive_step(MotionState *m, float target, float dt, int neutral)
             rate=fminf(soft,rate+(MOTION_BRAKE_MAX-rate)*extra);
         }
     } else {
+        float scale = drive_scale(m);
         if (m->feedback)
             authority *= clampf((MOTION_TRACK_LAG-lag)/0.12f, 0.f, 1.f);
-        m->accel = fminf(m->accel + MOTION_JERK*dt, MOTION_DRIVE_ACCEL*authority);
+        m->accel = fminf(m->accel + MOTION_JERK*dt*scale,
+                         MOTION_DRIVE_ACCEL*authority*scale);
         rate = m->accel;
     }
     /* Ease partial-stick acceleration before reaching cruise so the
        chassis has less forward lean on contact. Keep full-stick launch,
        coasting, reversal and the initial acceleration unchanged. */
     if (target*v>0 && fabsf(target)>fabsf(v) && m->feedback) {
-        float blend=clampf((1.50f-fabsf(target))/.50f,0.f,1.f);
+        float blend=clampf((MOTION_SPEED_MAX-fabsf(m->stick_speed))/.40f,0.f,1.f);
         float ease=fmaxf(.16f, .94f*fabsf(target-v));
+        /* Always keep the original low-speed easing at a reduced cap. */
+        blend=fmaxf(blend,clampf((1.50f-fabsf(target))/.50f,0.f,1.f));
         rate+=blend*(fminf(rate,ease)-rate);
     }
     /* Ease into the target so the balance loop has time to catch up. */
@@ -172,8 +204,8 @@ void motion_update(MotionState *m, const sbus_frame_t *frame, int valid, int run
     float target_turn = 0.0f;
     float target_leg = MOTION_LEG_CENTER;
     float old_leg;
-    float turn_cap;
-    float speed_for_turn;
+    float turn_cap, turn_rate = MOTION_TURN_ACCEL;
+    float speed_for_turn, boost;
     float leg_min, leg_max, edge = 0.f;
     float leg_axis = 0.0f;
     int move_requested, neutral;
@@ -191,7 +223,7 @@ void motion_update(MotionState *m, const sbus_frame_t *frame, int valid, int run
         target_speed = stick_axis(frame->ch[MOTION_CH_SPEED - 1U],
                                   MOTION_SPEED_REVERSE, 1) * MOTION_SPEED_MAX;
         target_turn = stick_axis(frame->ch[MOTION_CH_TURN - 1U],
-                                 MOTION_TURN_REVERSE, 1) * MOTION_TURN_MAX;
+                                 MOTION_TURN_REVERSE, 1);
         /* CH3 is incremental because the gimbal self-centres: stick
          * deflection is a height RATE, not an absolute height.  Releasing
          * the stick leaves leg_setpoint wherever the pilot put it. */
@@ -207,6 +239,7 @@ void motion_update(MotionState *m, const sbus_frame_t *frame, int valid, int run
         m->leg_setpoint = target_leg;
     }
 
+    target_speed = throttle(m, target_speed, dt);
     m->stick_speed = target_speed;
     neutral = valid && frame != NULL && target_speed==0.f;
     move_requested = target_speed != 0.f || target_turn != 0.f;
@@ -236,14 +269,14 @@ void motion_update(MotionState *m, const sbus_frame_t *frame, int valid, int run
         cap *= 1.f - m->risk;
         target_speed = clampf(target_speed, -cap, cap);
     }
-    /* Turn authority is reduced with speed (1.05 at rest, 0.66 at 3 m/s).
-     * Use the larger of the requested, ramped and measured speeds so a turn
-     * command during deceleration does not get the low-speed allowance. */
-    speed_for_turn = fmaxf(fabsf(target_speed), fabsf(m->cmd.speed));
-    speed_for_turn = fmaxf(speed_for_turn, fabsf(m->measured_speed));
-    turn_cap = MOTION_TURN_MAX - MOTION_TURN_DERATE * speed_for_turn;
-    turn_cap = clampf(turn_cap, MOTION_TURN_MIN, MOTION_TURN_MAX);
-
+    /* Steering follows the current vehicle speed, not the final throttle
+       request. Keep the faster of the ramp and feedback through braking.
+       Above the fade speed both the gain and cap match R19. */
+    speed_for_turn = fmaxf(fabsf(m->cmd.speed), fabsf(m->measured_speed));
+    boost = (MOTION_TURN_MAX-MOTION_TURN_BASE) *
+            clampf(1.f-speed_for_turn/MOTION_TURN_FADE_SPEED, 0.f, 1.f);
+    target_turn *= MOTION_TURN_BASE+boost;
+    turn_cap = fmaxf(MOTION_TURN_MIN, MOTION_TURN_BASE-MOTION_TURN_DERATE*speed_for_turn)+boost;
     target_speed = clampf(target_speed, -MOTION_SPEED_MAX, MOTION_SPEED_MAX);
     if (speed_for_turn > 0.f)
         turn_cap = fminf(turn_cap, MOTION_LATERAL_MAX/speed_for_turn);
@@ -267,7 +300,14 @@ void motion_update(MotionState *m, const sbus_frame_t *frame, int valid, int run
 
     old_leg = m->cmd.leg;
     m->cmd.speed = drive_step(m, target_speed, dt, neutral);
-    m->cmd.turn = approach(m->cmd.turn, target_turn, MOTION_TURN_ACCEL, dt);
+    /* Ease into large low-speed turns to keep both tires loaded. Steering
+       release, reversal and the high-speed ramp keep their original slew. */
+    if (target_turn*m->cmd.turn >= 0.f && fabsf(target_turn) > fabsf(m->cmd.turn)) {
+        float blend = clampf((fabsf(target_turn)-.81f)/.18f, 0.f, 1.f);
+        float rate = clampf(3.f*fabsf(target_turn-m->cmd.turn), .12f, MOTION_TURN_ACCEL);
+        turn_rate += blend*(rate-turn_rate);
+    }
+    m->cmd.turn = approach(m->cmd.turn, target_turn, turn_rate, dt);
     m->cmd.leg = approach(m->cmd.leg, target_leg, MOTION_LEG_RATE, dt);
     m->cmd.leg_rate = (m->cmd.leg - old_leg) / dt;
 }

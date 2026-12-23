@@ -73,6 +73,12 @@
 #define MOTION_BRAKE_MIN_RATE       0.06f  /* minimum slew through the knee */
 #define MOTION_ANCHOR_SPEED         0.020f /* m/s, lock near actual rest */
 #define MOTION_DRIVE_ACCEL          0.42f
+#define MOTION_ACCEL_LEG_LOW        0.140f /* full acceleration window, m */
+#define MOTION_ACCEL_LEG_HIGH       0.165f
+#define MOTION_EDGE_ACCEL_SCALE     0.50f
+#define MOTION_THROTTLE_TAU         0.080f /* s, small same-direction inputs */
+#define MOTION_THROTTLE_BAND        0.040f /* m/s, about 10 SBUS counts */
+#define MOTION_THROTTLE_STEP        0.16f  /* m/s, bypass on deliberate moves */
 #define MOTION_BRAKE_FADE           0.30f  /* m/s, release residual position demand */
 #define MOTION_JERK                 1.20f
 #define MOTION_PATH_ERROR           0.36f
@@ -82,7 +88,9 @@
 /* ---- Left / right turn -------------------------------------------------- */
 /* Full steering at 150 mm. Lateral acceleration and leg travel
  * impose additional limits at speed and at the ends of travel. */
-#define MOTION_TURN_MAX             1.05f
+#define MOTION_TURN_MAX             1.35f
+#define MOTION_TURN_BASE            1.05f  /* R19 steering at speed */
+#define MOTION_TURN_FADE_SPEED      1.50f  /* m/s, end of low speed boost */
 #define MOTION_TURN_MIN             0.66f
 #define MOTION_TURN_DERATE          0.16f
 #define MOTION_TURN_ACCEL           3.0f

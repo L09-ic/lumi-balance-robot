@@ -661,6 +661,34 @@ static void aux_telemetry(uint32_t now)
         bal.curb ? 2+(int)bal.curb : bal.wheel_block+2*bal.body_hit);
     log_write(buf);
 
+    /* R21: correlate parking reference, raw sticks, wheel odometry,
+       measured yaw rate and feedback validity in one timestamped record.
+       req is the capped request, not a claim that the driver accepted it.
+       tqraw is the driver-reported MIT torque code, with age per motor. */
+#if defined(FIXED_R11) && !defined(FIXED_HOST)
+    snprintf(buf,sizeof(buf),
+        "[R21] ms=%lu rc=%d ch2=%u ch4=%u v=%d w=%d x=%d ref=%d trim=%d comp=%d "
+        "active=%d anchor=%d imu=%u tol=%u why=%s "
+        "req=%d,%d,%d,%d,%d,%d tqraw=%u,%u,%u,%u,%u,%u age=%lu,%lu,%lu,%lu,%lu,%lu\r\n",
+        (unsigned long)now,rc_ok,(unsigned)(rc_ok?rc_frame.ch[1]:0),
+        (unsigned)(rc_ok?rc_frame.ch[3]:0),(int)(bal.speed*1000.f),
+        (int)(sample.imu.wz*1000.f),(int)(bal.path*1000.f),(int)(bal.iref*1000.f),
+        (int)(bal.trim*1000.f),(int)(bal.compensation*1000.f),bal.motion_used,bal.stop_anchor,
+        (unsigned)imu_diag.fault,tolerant,tolerant_why,
+        (int)(torque[LA]*1000.f),(int)(torque[LE]*1000.f),(int)(torque[LW]*1000.f),
+        (int)(torque[RA]*1000.f),(int)(torque[RE]*1000.f),(int)(torque[RW]*1000.f),
+        (unsigned)driver[LA].tq,(unsigned)driver[LE].tq,(unsigned)driver[LW].tq,
+        (unsigned)driver[RA].tq,(unsigned)driver[RE].tq,(unsigned)driver[RW].tq,
+        (unsigned long)(driver[LA].seen?now-driver[LA].tick:9999U),
+        (unsigned long)(driver[LE].seen?now-driver[LE].tick:9999U),
+        (unsigned long)(driver[LW].seen?now-driver[LW].tick:9999U),
+        (unsigned long)(driver[RA].seen?now-driver[RA].tick:9999U),
+        (unsigned long)(driver[RE].seen?now-driver[RE].tick:9999U),
+        (unsigned long)(driver[RW].seen?now-driver[RW].tick:9999U));
+    log_write(buf);
+#endif
+
+
 #ifndef FIXED_HOST
     {
         TofSample f, r;
@@ -1029,7 +1057,7 @@ void stand_boot(void)
     lights_show(LED_WAIT,RC_LOST,HAL_GetTick());
     printf("FULL: hold still ~0.2 s for %u-sample IMU cal. CH%d LOW=ready, HIGH=run, LOW=stop.\r\n",
            (unsigned)CAL_FAST_SAMPLES,ARM_CHANNEL);
-    printf("FULL MOTION: CH2 speed +-3.0 m/s, CH4 turn 1.05->0.66 rad/s, CH3 incremental leg 150 default (105..200; moving 120..185), CH9 VRA LED.\r\n");
+    printf("FULL MOTION: CH2 speed +-3.0 m/s, CH4 turn 1.35->0.66 rad/s, CH3 incremental leg 150 default (105..200; moving 120..185), CH9 VRA LED.\r\n");
 #ifdef FIXED_HOST
     (void)count;
 #endif
@@ -1115,3 +1143,4 @@ void stand_task(void *arg)
         }
     }
 }
+

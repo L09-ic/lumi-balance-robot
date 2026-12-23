@@ -1,0 +1,8 @@
+R21 offline candidate build
+Keil exit 0, 0 errors, 0 warnings
+HEX bytes: 236535
+Intel HEX records: 5259; all checksums valid; EOF exactly one
+Address range: 0x08000000..0x0801486B
+Version string: FULL_FUNCTION_DEMO R21
+SHA-256: 941c43a881c53cf1fcc22473a62c15aa586ad75c17219a6ca52d62e47b5b74ea
+Not flashed; not hardware verified.

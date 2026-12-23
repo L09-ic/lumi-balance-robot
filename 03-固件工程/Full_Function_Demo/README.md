@@ -1,12 +1,21 @@
-# Full_Function_Demo R19 · 低速斜下台阶缓冲 + R41 驻车平衡 + 行驶/转向/腿长 + ToF 提示 + 灯带/电池/SBUS/蜂鸣器（FreeRTOS）
+# Full_Function_Demo R21 离线候选（2026-12-23）
 
-[下载 R19 HEX](R19_Build/Full_Function_Demo/Full_Function_Demo.hex) · [构建日志](R19_Build/R19.log) · [R19 验证与限制](../../docs/全功能R19验证.md)
+[完整 R21 验证报告](../../docs/全功能R21验证.md) · [R21 HEX](R21_Build/Full_Function_Demo/Full_Function_Demo.hex) · [R21 编译日志](R21_Build/R21.log) · [R20→R21 源码差异](R21_Build/R21_changes.diff)
 
-**R19 未烧录、未实机。** 默认腿长 150 mm、低速直行时，检测单侧卸载，短暂支撑并收起后越沿的腿，再分侧缓冲。常规关节上限 2 N·m，斜下识别后可立即使用 5.2 N·m，持续最多 440 ms。**过沿可能明显偏航，浅坎也可能触发。** ToF 仅提示，无法预判落差。请区分上方独立构建归档和原 MDK-ARM 目录的 HEX。
+**尚未全部验收、未实机。** R21 增加低速受扰时的限位预测恢复项及驻车诊断；40 组扰动对照由 24/40 提升为 30/40，机械限位和力矩上限不变。2.00 rad/s 两种候选均未通过原低载标准，故本候选保留 1.35 rad/s；1.40 rad/s 只作为测试边界。驾驶/驻车 60 s 仿真无法确定实机持续慢退根因，不加入固定前推补偿。原回归全部通过（包括 108/108 单级下阶）；扩展 268 组 A/B 仍有明确失败记录。Keil 独立编译 0/0，旧 MDK-ARM 未覆盖。下文保留 R20 说明作为基线，不代表 R21 功能已全部通过。
+
+
+# Full_Function_Demo R20 · 低速转向、腿长自适应加速与油门防抖 + R41 驻车平衡 + 行驶/转向/腿长 + ToF 提示 + 灯带/电池/SBUS/蜂鸣器（FreeRTOS）
+
+[下载 R20 HEX](R20_Build/Full_Function_Demo/Full_Function_Demo.hex) · [构建日志](R20_Build/R20.log) · [R20 验证与限制](../../docs/全功能R20验证.md)
+
+**R20 未烧录、未实机。** 原地满舵 1.35 rad/s，车速到 1.5 m/s 后沿用 R19 转向曲线。CH2 同方向小幅晃动先滤波，松杆与反打直接进入原制动或换向流程。行驶腿长靠近两端时减小加速度。下阶策略沿用 R19，过沿仍可能明显偏航。上方为独立构建归档，原 MDK-ARM 目录的 HEX 未更新。
 
 受阻时查看串口 `[MOT]`。若出现 `blocked=1`，将 CH2 回中或直接反打即可解除。见 §8.3。
 
 ### 历史版本
+
+[R19 HEX](R19_Build/Full_Function_Demo/Full_Function_Demo.hex) · [R19 验证记录](../../docs/全功能R19验证.md) · 低速斜下台阶缓冲。
 
 [R17 HEX](R17_Build/Full_Function_Demo/Full_Function_Demo.hex) · [R17 验证记录](../../docs/全功能R17验证.md) · 原 2 m 助跑撞墙 8/8，提速后已有 0.821 m/s 髋角越界记录。
 
@@ -136,7 +145,7 @@
 |---|---|
 | 平衡基线 | R41 驻车控制，行驶后在新位置及新航向恢复驻车。保留全功能固件的 R30/T30 回放格式 |
 | 前后移动 | CH2 给定上限 ±3.0 m/s，起步最大加速度 0.42 m/s²，常规减速 0.60 m/s²，高速回中时指令减速度最高 2.40 m/s² |
-| 左转 / 右转 | CH4 控制偏航角速度。原地上限 1.05 rad/s，3 m/s 时 0.66 rad/s，斜率 3.0 rad/s²。速度、姿态和腿长限制见 §4 |
+| 左转 / 右转 | CH4 控制偏航角速度。原地上限 1.35 rad/s，3 m/s 时 0.66 rad/s，最大斜率 3.0 rad/s²。速度、姿态和腿长限制见 §4 |
 | 腿长伸长 / 缩短 | CH3 **增量式**高度：杆量是高度变化速率（满杆 0.07 m/s），松手保持；HOLD 起始/静止 **150 mm**；静止 105–200 mm，运动 120–185 mm，HOLD 解算窗口 98–210 mm |
 | **ToF 避障提示（R11）** | 前 UART7 / 后 USART10 各接 TinyF（115200 8N1，ASCII `" DDDD, CC\n"`，**实测置信度 100/3 位**）；两条 30 颗侧灯带各分前/后段（**前 5 + 后 5**）：前传感器→前 5 颗、后传感器→后 5 颗，绿→红渐变，≤10 cm 纯红+蜂鸣（≤7 cm 加速），>12 cm 解除；中间 20 颗状态色；**R11 灯光 EMA+颜色量化+25 Hz 限速/2 帧连发，减少闪烁**；除 TRIPPED/LED_STOP 外全状态生效 |
 | 电池采样与电量显示 | PC04 / ADC1_INP4（11:1 分压），6S OCV 曲线；PE09 33 颗 WS2812 电量条（20% 亮度、方向翻转、滞回、低电闪烁） |
@@ -215,7 +224,9 @@
 - 常规行驶保留负载补偿、摩擦助力、轮端阻尼和原力矩上限，暂停驻车附加位置增益和 trim 学习。速度参考仍为 0.95 倍指令，限制累计位置误差 ±0.36 m、偏航误差 ±0.35 rad。减速至 0.30 m/s 以下逐步释放会造成回拉的位置误差。
 - CH2 摇杆回到死区且速度指令绝对值至少 1.0 m/s 时进入加强制动。根据当前速度跟踪误差、实测双腿长度、转向指令和姿态风险限制减速度。按松杆时的速度设定减力斜率，在 0.25 m/s 附近放慢指令变化，给腿部回正留出时间。重新推杆立即退出加强制动。
 - 指令小于 0.030 m/s 且估计速度小于 0.055 m/s 时收掉末段指令。速度指令归零后，估计速度小于 0.020 m/s 或连续 250 ms 小于 0.055 m/s 就锁定里程，无需等偏航稳定。两轴指令均归零，姿态和参考误差等连续达标 250 ms 后沿用停车点、按当前航向恢复驻车。
-- 运动期间用轮速变化和偏航角速度估计纵横向加速度，补偿姿态滤波，并根据转弯方向调整双腿支撑力。转向按目标速度、斜坡指令、估计速度三者绝对值的最大值限幅。
+- 运动期间用轮速变化和偏航角速度估计纵横向加速度，补偿姿态滤波，并根据转弯方向调整双腿支撑力。转向上限取决于当前速度指令与速度估计中绝对值较大者。低速时提高偏航指令增益，接近大舵量目标时放缓转向加速。
+- CH2 小幅变化先做 80 ms 一阶滤波，再用随杆量滑动的保持区抑制波动，最大半宽 0.04 m/s（约 10 个 SBUS 计数）。持续微调可能留有至多该半宽的静差。首次推杆、回中、反打、满杆、与保持值相差至少 0.16 m/s 的变化直接通过，失联清除滤波记忆。原有限速、制动及安全联锁仍然生效。
+- 取两腿实测值、当前与目标腿长中离行驶边界最近的一项。距边界不足 20 mm 时，按二次曲线降低前进及后退的加速度上限和加速度上升速率。常驻 150 mm 保留原上限，120 和 185 mm 端点减半。
 - 起步时两腿目标先回到 120–185 mm，且两腿实测均在 118–187 mm 内才放行。指令或实测速度超过 1.40 m/s 时目标收至 130–175 mm。持续推 CH3 到外侧区会先减速，等待中松杆取消剩余行程。两端各 10 mm 内速度上限逐渐降至 1.2 m/s，端点转向上限再乘 0.65。
 - 依据俯仰、横滚、角速度、腿长差、髋角余量和关节力矩削减速度与转向目标，冲击后逐步恢复。速度跟踪误差达到 0.30 m/s 时暂停加速。保留髋角窗口。常规关节力矩上限 2 N·m。
 - R15 在速度指令低于 0.35 m/s、估计速度低于 0.30 m/s 时响应反打，按姿态余量加快过零。CH2 回中仍按原制动曲线停车。
@@ -237,10 +248,14 @@
 | `MOTION_BRAKE_MAX` | 2.40 m/s² | 高速松杆的指令减速度上限，实际减速度随车身状态变化 |
 | `MOTION_BRAKE_LAG` | 0.55 m/s | 指令与估计速度的差达到此值后撤掉额外制动力 |
 | `MOTION_BRAKE_KNEE` / `MOTION_BRAKE_MIN_RATE` | 0.25 m/s / 0.06 m/s² | 收尾阶段减力的中心速度及该点的指令变化率 |
-| `MOTION_TURN_MAX` | 1.05 rad/s | 静止时的转向目标上限 |
+| `MOTION_ACCEL_LEG_LOW/HIGH` | 140 / 165 mm | 两腿和目标均在此范围时不附加高度降额 |
+| `MOTION_EDGE_ACCEL_SCALE` | 0.50 | 行驶端点加速度上限为 0.21 m/s² |
+| `MOTION_THROTTLE_TAU/BAND/STEP` | 0.080 s / 0.040 m/s / 0.16 m/s | 小幅油门滤波时间常数、最大保持半宽及大动作直通阈值 |
+| `MOTION_TURN_MAX` | 1.35 rad/s | 原地满舵上限 |
+| `MOTION_TURN_BASE` / `MOTION_TURN_FADE_SPEED` | 1.05 rad/s / 1.50 m/s | 原地额外增加 0.30 rad/s，随车速线性衰减到零 |
 | `MOTION_TURN_MIN` | 0.66 rad/s | 基础转向上限由 1.05 减去 0.16 倍速度，最低 0.66，随后仍受横向加速度、姿态和腿长限制 |
 | `MOTION_TURN_DERATE` | 0.16 rad/s per m/s | 转向随速度衰减斜率 |
-| `MOTION_TURN_ACCEL` | 3.0 rad/s² | 转向斜坡 |
+| `MOTION_TURN_ACCEL` | 3.0 rad/s² | 最大转向斜率 |
 | `MOTION_LATERAL_MAX` | 1.98 m/s² | 约束速度与目标偏航角速度的乘积，实际响应受动态过程影响 |
 | `MOTION_LEG_MIN/MAX` | 105 / 200 mm | HOLD 解算窗口 98–210 mm，启控时仍须低于 165 mm |
 | `MOTION_LEG_MIN_MOVING` / `MOTION_LEG_MAX_MOVING` | 120 / 185 mm | 由实测双腿和指令共同联锁 |
@@ -382,10 +397,10 @@ R11 的 ToF 警告在除 `TRIPPED`/`LED_STOP` 外都会覆盖**相应灯带前 5
 USART1 115200 8N1。启动后会看到：
 
 ```text
-FULL_FUNCTION_DEMO R19 | R41 balance + motion + ToF | FreeRTOS | CH6 arm | DMA 2400xxxx
+FULL_FUNCTION_DEMO R20 | R41 balance + motion + ToF | FreeRTOS | CH6 arm | DMA 2400xxxx
 TOF: front=UART7/PE7 rear=USART10/PE2 115200 8N1; warning in all states except TRIPPED/STOP
 FULL: hold still ~0.2 s for 100-sample IMU cal. CH6 LOW=ready, HIGH=run, LOW=stop.
-FULL MOTION: CH2 speed +-3.0 m/s, CH4 turn 1.05->0.66 rad/s, CH3 incremental leg 150 default (105..200; moving 120..185), CH9 VRA LED.
+FULL MOTION: CH2 speed +-3.0 m/s, CH4 turn 1.35->0.66 rad/s, CH3 incremental leg 150 default (105..200; moving 120..185), CH9 VRA LED.
 FULL CAL OK stable=100 bias mrad/s=...
 ```
 
@@ -431,7 +446,7 @@ FULL CAL OK stable=100 bias mrad/s=...
 
 编译前关闭 Keil 图形界面。产物：
 `03-固件工程\Full_Function_Demo\MDK-ARM\Full_Function_Demo\Full_Function_Demo.hex`
-（最新归档 [R19 HEX](R19_Build/Full_Function_Demo/Full_Function_Demo.hex)；
+（最新归档 [R20 HEX](R20_Build/Full_Function_Demo/Full_Function_Demo.hex)；
 R10/R9 [`R10_Build/`](R10_Build/Full_Function_Demo/Full_Function_Demo.hex) / [`R9_Build/`](R9_Build/Full_Function_Demo/Full_Function_Demo.hex)、R8/R7/R6/R5/R4/R3/R2/R1 保留对比）
 
 > 工程沿用本工作区的共享 HAL/CMSIS 引用方式：`MDK-ARM/Full_Function_Demo.uvprojx` 的 HAL 源/头路径指向
@@ -442,7 +457,11 @@ R10/R9 [`R10_Build/`](R10_Build/Full_Function_Demo/Full_Function_Demo.hex) / [`R
 **R11 HEX：202,327 字节**，SHA-256 `1a72550d1011f9db3de71a1e477481375b5e09bcb2e5ca1b42747d8767b1e9e0`。
 （R10：202,110 字节，`bcf52351…8c5d42`；R9：202,110 字节，`794ec896…172ffd`；R8：200,805 字节，`eb7f6b05…a0eae6`；R7：200,805 字节，`ac587905…1d5913`；R6：200,527 字节，`2d6698d1…8ba0e4`；R5：189,989 字节，`057af51c…c277c8`；R4：190,275 字节，`d66bad8f…dfe47e`；R3：189,735 字节，`bc708b0c…d90004`；R2：189,510 字节，`2b89020b…f728af`；R1：188,843 字节，`8b819418…e4bf93`。）
 
-### 8.2 R19 离线验证
+### 8.2 R20 离线验证
+
+[操纵性验证及局限](../../docs/全功能R20验证.md) · [R20 逐组数据](../../docs/全功能R20操纵性.csv) · [R19 同条件对照](../../docs/全功能R19操纵性对照.csv)
+
+#### R19 历史验证结果
 
 原矩阵 108/108。15 cm 低速斜下 120/120，未触限，最小髋角余量 2.48°，瞬时航向变化最大 47.22°。16 cm 斜下加测有一组横滚 12.39°，超出判据。
 
@@ -641,8 +660,8 @@ R3/R4 不是开源控制器的等价移植。R5 先验证“恢复实机稳定�
 1. **断电/架空**：先断开六电机总开关，CH6 低位；烧录 HEX 并校验；机器人放在防跌架或可滚动支撑上。
 2. **只上主控电**：确认串口 `FULL_FUNCTION_DEMO` 横幅、`FULL CAL OK`；PA00/PA02 黄→蓝；PE09 电量条正常；
    蜂鸣器三声；`[BAT]` 电压与万用表一致；`[RC] CH1..CH10` 随摇杆变化。
-   **2b. ToF 无动力验证（R19，先做；不需要遥控和电机动力）**：保持 CH6 低位、六电机总开关断开，只给主控/模组 5V。
-   开机应看到 `FULL_FUNCTION_DEMO R19 ... + ToF`、`TOF: front=UART7/PE7 ...`。看串口
+   **2b. ToF 无动力验证（R20，先做；不需要遥控和电机动力）**：保持 CH6 低位、六电机总开关断开，只给主控/模组 5V。
+   开机应看到 `FULL_FUNCTION_DEMO R20 ... + ToF`、`TOF: front=UART7/PE7 ...`。看串口
    `[TOF] front=... rear=...`：两路 `conf` 应为 **100**，`frames` 约 **94/s** 增长、`bad=0`、`bytes` 约 940/s；
    手/纸板挡在车头前 1 m 内，`front` 减小，
    两条灯带**只亮前 5 颗**并从当前状态色转绿→黄→红；约 ≤10 cm（含 7–10 cm）纯红并听到 3 kHz 脉冲；
@@ -665,8 +684,8 @@ R3/R4 不是开源控制器的等价移植。R5 先验证“恢复实机稳定�
    然后在静止 105 mm 时轻推 CH2/CH4：应看到 `leg_setpoint` 先抬到 120 mm、腿长到达 120 mm 后才放行运动和转向（联锁）。
 7. **低速直行**：CH2 轻推，目标 `[MOT] tgt v` 控制在 0.3–0.8 m/s，确认前进方向（**CH2 向上/高值=前进**，R2 已反向）和
    速度/位移方向；回中后应减速到 0 并保持位置。确认 CH6 回低/`!`/断总开关都能停。
-8. **低速转向**：CH4 轻推，确认左/右方向与 `[MOT] w` 符号（静止满舵 **1.05 rad/s**）；停稳后 `yawref` 对齐当前航向，
-   机器人应尽量保持新航向。1.0 m/s 限 0.89、1.5 m/s 限 0.81、3 m/s 限 0.66 rad/s。
+8. **低速转向**：CH4 轻推，确认左/右方向与 `[MOT] w` 符号（静止满舵 **1.35 rad/s**）；停稳后 `yawref` 对齐当前航向，
+   机器人应尽量保持新航向。1.0 m/s 限 0.99、1.5 m/s 限 0.81、3 m/s 限 0.66 rad/s。
 9. **逐步提速**：在开阔/防护场地逐步把 `tgt v` 提到 1.0→2.0→3.0 m/s；每次只改一个变量
    （先直行、再转向、再变腿长）。关注串口峰值俯仰、轮端力矩、`tol/tolwhy`（`LEGS` 表示髋角暂时出窗、
    已保持上一拍力矩）和实际姿态。
@@ -697,7 +716,7 @@ R3/R4 不是开源控制器的等价移植。R5 先验证“恢复实机稳定�
 
 ## 10. 历史实机记录和旧版边界（R1–R11）
 
-当前 R19 以 §4 及验证记录为准。
+当前 R20 以 §4 及验证记录为准。
 
 - **实机状态**：R1 已做过一次实车首测（2026-12-16）：用户确认摇杆功能分配正确、仅 CH2 前后方向反了；
   4.272 s 时因 `LIMIT_LEGS`（pitch -7.6°，左膝 -82.0°）自动停机。R2 已反向 CH2、放宽髋角窗口并去掉
@@ -746,3 +765,4 @@ R3/R4 不是开源控制器的等价移植。R5 先验证“恢复实机稳定�
 - 仿真：[docs/轮腿三维接触仿真.md](../../docs/轮腿三维接触仿真.md)、[docs/实时三维仿真.md](../../docs/实时三维仿真.md)
 - 本次运动包线仿真：150 mm [motion_sim_150_results.md](../../04-工具/stand_test/motion_sim_150_results.md)（[原始数据](../../04-工具/stand_test/results/motion_sim_150/)）；历史 120 mm [motion_sim_results.md](../../04-工具/stand_test/motion_sim_results.md)（[原始数据](../../04-工具/stand_test/results/motion_sim/)）
 - 硬件速查：[docs/硬件速查.md](../../docs/硬件速查.md)
+

@@ -16,7 +16,8 @@ typedef struct
     float accel, risk, measured_speed, shortest, longest;
     float brake_slope; /* 1/s, selected once per stick release, zero when inactive */
     int feedback;
-    float stick_speed; /* before pose/risk derating */
+    float stick_speed; /* held throttle before pose/risk derating */
+    float filtered_speed; /* small CH2 changes, independent of the drive ramp */
 } MotionState;
 
 /* Capture the last solved pose and actual actuator headroom. */

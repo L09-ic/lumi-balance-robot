@@ -136,7 +136,7 @@ def load_motion_config():
     """Read the numeric MOTION_* macros from production motion_config.h.
 
     The RC mapping limits are tuned over time (turn 1.5 -> speed-dependent
-    1.05..0.66 with the current config; leg default 150 mm, incremental
+    low-speed boost and a 0.66 rad/s high-speed cap; leg default 150 mm, incremental
     105..200 mm at rest, 120..185 mm moving).  Reading them keeps this
     regression aligned with the firmware instead of baking stale numbers in;
     the mapping logic itself is still asserted below.
@@ -185,18 +185,23 @@ def expect_target_speed(raw):
 
 
 def expect_turn_cap(speed_for_turn):
-    tmax = cfg("MOTION_TURN_MAX", 1.05)
+    tmax = cfg("MOTION_TURN_MAX", 1.35)
     tmin = cfg("MOTION_TURN_MIN", 0.66)
     derate = cfg("MOTION_TURN_DERATE", 0.16)
     v = abs(speed_for_turn)
-    cap = max(tmin, min(tmax, tmax - derate * v))
+    base = cfg("MOTION_TURN_BASE", 1.05)
+    cap = max(tmin, base - derate * v)
+    cap += (tmax - base) * max(0, 1 - v / cfg("MOTION_TURN_FADE_SPEED", 1.50))
     return min(cap, cfg("MOTION_LATERAL_MAX", 1.98) / v) if v else cap
 
 
 def expect_target_turn(raw, speed_for_turn=0.0):
     cap = expect_turn_cap(speed_for_turn)
     reverse = bool(int(cfg("MOTION_TURN_REVERSE", 0)))
-    return max(-cap, min(cap, raw_axis(raw, True, reverse) * cfg("MOTION_TURN_MAX", 1.05)))
+    base = cfg("MOTION_TURN_BASE", 1.05)
+    gain = base + (cfg("MOTION_TURN_MAX", 1.35) - base) * max(
+        0, 1 - abs(speed_for_turn) / cfg("MOTION_TURN_FADE_SPEED", 1.50))
+    return max(-cap, min(cap, raw_axis(raw, True, reverse) * gain))
 
 
 def expect_leg_axis(raw):
@@ -629,7 +634,7 @@ def test_motion_mapping_unit(ctx):
 
     speed_max = cfg("MOTION_SPEED_MAX", 3.0)
     speed_accel = cfg("MOTION_SPEED_ACCEL", 0.60)
-    turn_max = cfg("MOTION_TURN_MAX", 1.05)
+    turn_max = cfg("MOTION_TURN_MAX", 1.35)
     turn_accel = cfg("MOTION_TURN_ACCEL", 3.0)
     leg_min = cfg("MOTION_LEG_MIN", 0.105)
     leg_max = cfg("MOTION_LEG_MAX", 0.160)
@@ -730,45 +735,34 @@ def test_motion_mapping_unit(ctx):
     assert expect_target_turn(raw_min, 0.0) == turn_max
     assert expect_target_turn(raw_max, 0.0) == -turn_max
 
-    # turn authority derates with speed (read from current config)
-    probe_reset(lib)
-    p = probe(lib, ch2=fast, ch4=tpos, ch3=raw_center)
-    near(p[4], speed_max, 1e-6)
-    near(p[5], expect_turn_cap(speed_max), 1e-6)
-    if cfg("MOTION_TURN_DERATE", 0.0) > 0.0:
-        assert p[5] < turn_max - 0.05, p[5]
-    probe_reset(lib)
-    p = probe(lib, ch2=fast, ch4=tneg, ch3=raw_center)
-    near(p[5], -expect_turn_cap(speed_max), 1e-6)
-    half_raw = int(round(raw_center - deadband - 0.5 * (raw_center - raw_min - deadband)))
-    probe_reset(lib)
-    p = probe(lib, ch2=half_raw, ch4=tpos, ch3=raw_center)
-    near(p[4], expect_target_speed(half_raw), 1e-6)
-    near(p[5], expect_target_turn(tpos, p[4]), 1e-6)
-    if cfg("MOTION_TURN_DERATE", 0.0) > 0.0:
-        assert expect_turn_cap(p[4]) < turn_max, expect_turn_cap(p[4])
+    # At launch the yaw target depends on the current ramp, not the
+    # throttle endpoint. Check both directions once the ramp has settled.
+    def cruise_turn(ch2, ch4):
+        probe_reset(lib)
+        first = probe(lib, ch2=ch2, ch4=ch4)
+        near(first[4], expect_target_speed(ch2))
+        near(first[5], expect_target_turn(ch4, 0))
+        for _ in range(4600):
+            result = probe(lib, ch2=ch2, ch4=ch4)
+        near(result[0], expect_target_speed(ch2))
+        near(result[5], expect_target_turn(ch4, result[0]))
+        return result
 
-    # R13: check the full steering envelope independently of the macros.
-    turn_table = ((0.0, 1.05), (0.5, .97), (1.0, .89), (1.5, .81),
+    for ch2 in (fast, back):
+        for ch4 in (tpos, tneg, 552):
+            cruise_turn(ch2, ch4)
+
+    # R20: check the full steering envelope independently of the macros.
+    turn_table = ((0.0, 1.35), (0.5, 1.17), (1.0, .99), (1.5, .81),
                   (2.0, .73), (2.5, .66), (3.0, .66))
     high_span = raw_max - raw_center - deadband
     for v, expected_cap in turn_table:
-        if v == 0.0:
-            probe_reset(lib)
-            p = probe(lib, ch4=tpos)
-        else:
-            raw = int(round(raw_center + deadband + (v / speed_max) * high_span))
-            probe_reset(lib)
-            p = probe(lib, ch2=raw, ch4=tpos)
-            near(p[4], v, 4e-3)
-        near(p[5], expect_turn_cap(p[4]), 1e-6)
+        raw = int(round(raw_center + deadband + (v / speed_max) * high_span))
+        p = cruise_turn(raw, tpos)
+        near(p[4], v, 4e-3)
         near(p[5], expected_cap, 3e-3)
-    # negative turn uses the same cap
     raw15 = int(round(raw_center + deadband + (1.5 / speed_max) * high_span))
-    probe_reset(lib)
-    p = probe(lib, ch2=raw15, ch4=tneg)
-    near(p[5], -expect_turn_cap(p[4]), 1e-6)
-    near(p[5], -0.81, 3e-3)
+    near(cruise_turn(raw15, tneg)[5], -0.81, 3e-3)
 
     # Ramp slopes and easing, including the first 2 ms tick.
     probe_reset(lib)
@@ -792,19 +786,20 @@ def test_motion_mapping_unit(ctx):
     else:
         raise AssertionError("reversal failed")
 
-    # turn ramp (3.0 rad/s^2 at rest): 0 -> turn_max
+    # Full steering starts at 3 rad/s², then eases into the target.
     probe_reset(lib)
     prev = 0.0
-    for k in range(1, turn_ticks):
+    for k in range(850):
         p = probe(lib, ch4=tpos)
-        near(p[1] - prev, turn_step, 2e-4)
-        near(p[5], turn_max, 1e-6)
+        near(p[5], turn_max)
+        assert 0 <= p[1] - prev <= turn_step+2e-7
+        if k < 50:
+            near(p[1]-prev, turn_step, 2e-7)
+        if k == turn_ticks:
+            assert turn_max*.65 < p[1] < turn_max
         prev = p[1]
-    p = probe(lib, ch4=tpos)  # allow float32 accumulation on an exact step multiple
-    near(p[1], turn_max, 1e-6)
-    near(p[5], turn_max, 1e-6)
-    p = probe(lib, ch4=tpos)
-    near(p[1], turn_max, 1e-7)
+    near(prev, turn_max, 1e-7)
+    near(probe(lib)[1], turn_max-turn_step)
 
     # --- incremental CH3: 0.1 s full deflection from 150 -> +7 mm, release holds
     probe_reset(lib)
@@ -911,7 +906,7 @@ def test_motion_mapping_unit(ctx):
             near(p[6], edge)
             assert abs(p[3]) <= leg_rate+2e-5
         near(p[2], edge)
-        for _ in range(2500):
+        for _ in range(3800):  # 0.21 m/s² at either end of the travel
             p = probe(lib, ch2=fast, ch4=tpos, ch3=raw)
         near(p[0], 1.2, 2e-6)
         near(p[1], expect_turn_cap(1.2)*.65, 2e-6)
@@ -1891,7 +1886,8 @@ def test_motion_reverse_turn_leg(ctx):
             assert lib.read_cmd_speed() == lib.read_cmd_turn() == 0.
         assert abs(lib.read_cmd_leg()*1000-limit) < .01
         rig.s = stance(limit)
-        for _ in range(1800):
+        # R20 edge acceleration is 0.21 m/s². Allow 5 s for the same speed.
+        for _ in range(2500):
             rig.s[8] = rig.s[11] = lib.read_cmd_speed()/.068
             assert rig.one(HIGH) == HOLD
             assert_caps(lib, rig.out, "reverse")
@@ -1935,7 +1931,7 @@ def test_motion_not_hold_and_limits(ctx):
     v = _motion_vectors(lib)
     assert abs(v[0]-4.8e-6)<1e-7 and abs(v[1]-turn_step)<1e-6
     assert abs(v[2]-(leg_center+leg_step))<2e-6
-    assert abs(v[4]-speed_max)<1e-6 and abs(v[5]-turn_at_speed)<1e-6
+    assert abs(v[4]-speed_max)<1e-6 and abs(v[5]-expect_turn_cap(0))<1e-6
     lib.rc_set(3, 992)
     for k in range(4600):
         rig.s = stance(lib.read_cmd_leg()*1000)
@@ -1965,16 +1961,17 @@ def test_motion_not_hold_and_limits(ctx):
     for raw in (0, 2047):
         lib.rc_set(2, raw)
         lib.rc_set(4, raw)
+        prior = max(abs(lib.read_cmd_speed()), abs(lib.read_bal_speed()))
         assert rig.one(sw=HIGH, err=ERR) == HOLD
         target_speed = expect_target_speed(raw)
-        target_turn = expect_target_turn(raw, target_speed)
+        target_turn = expect_target_turn(raw, prior)
         assert abs(lib.read_target_speed() - target_speed) < 1e-6, (raw, lib.read_target_speed(), target_speed)
         assert abs(lib.read_target_turn() - target_turn) < 1e-6, (raw, lib.read_target_turn(), target_turn)
         assert abs(lib.read_target_leg() - leg_center) < 1e-6
         assert abs(target_speed) == speed_max
     rig.check_host()
     print(f"  raw 0 / 2047 clamp to {expect_target_speed(0):+.2f}/{expect_target_speed(2047):+.2f} m/s, "
-          f"{expect_target_turn(0, expect_target_speed(0)):+.2f}/{expect_target_turn(2047, expect_target_speed(2047)):+.2f} rad/s, "
+          f"{expect_target_turn(0):+.2f}/{expect_target_turn(2047):+.2f} rad/s, "
           f"{leg_center * 1000:.0f} mm")
 
     # Leg-only incremental limits at rest: raw 0 clamps to raw_min -> retract to

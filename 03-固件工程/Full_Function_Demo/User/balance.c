@@ -686,6 +686,30 @@ int balance_step(Balance *b, const Sample *s, float out[N], int starting, const 
         }
 #endif
     }
+    /* R21 candidate: when an external disturbance pushes a moving joint
+       toward a mechanical stop, use a bounded restoring term before the
+       normal caps. Only normal low-speed control, nominal height, and valid
+       geometry reach this path. Do not alter impact or landing schedules. */
+#ifdef FULL_DEMO
+    if (!starting && !b->impact && !b->drop_ticks &&
+        fabsf(b->leg_cmd-.150f)<.010f && fabsf(b->leg_rate)<.005f &&
+        fabsf(b->speed_cmd)<1.20f && fabsf(b->turn_cmd)<.05f &&
+        (fabsf(b->speed-b->speed_cmd)>.12f || fabsf(a->wx)>.40f ||
+         fabsf(a->wy)>.40f || fabsf(theta)>.12f)) {
+        for (i=0;i<N;i++) {
+            float sign,q,dq,predict;
+            if (i%3==2) continue;
+            sign=s->pos[i]>=0.f?1.f:-1.f;
+            q=sign*s->pos[i]; dq=sign*s->vel[i];
+            predict=q+.040f*dq;
+            if (dq>0.f && predict>78.f*DEG)
+                out[i]-=sign*limit(16.f*(predict-78.f*DEG),.65f);
+            else if (dq<0.f && predict<33.f*DEG)
+                out[i]+=sign*limit(16.f*(33.f*DEG-predict),.65f);
+        }
+    }
+#endif
+
     for (i=0;i<N;i++) {
         cap=(i%3==2)?WHEEL_CAP:JOINT_CAP;
 #ifdef FULL_DEMO
@@ -700,3 +724,4 @@ int balance_step(Balance *b, const Sample *s, float out[N], int starting, const 
     }
     return 1;
 }
+

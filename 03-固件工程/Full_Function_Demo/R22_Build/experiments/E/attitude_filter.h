@@ -1,0 +1,95 @@
+#ifndef ATTITUDE_FILTER_H
+#define ATTITUDE_FILTER_H
+#include "stand.h"
+#include <math.h>
+
+/* A short unload or landing during travel invalidates gravity, not
+   a fresh gyro. Only bridge transient specific-force faults during motion.
+   The caller still rejects stale data, bad axes/configuration and SPI faults. */
+static inline ImuFault attitude_accel_check(float g2,float az,float pitch,float roll)
+{
+    ImuFault fault=(g2<0.16f || g2>6.25f) ? IMU_GRAVITY :
+                   (az<0.2f ? IMU_AXIS : IMU_OK);
+#ifdef FULL_DEMO
+    if (fault==IMU_OK || !imu_diag.moving || !imu_diag.balancing) imu_diag.gyro_only=0;
+    else if (imu_diag.gyro_only<(imu_diag.falling?125U:55U) &&
+             fabsf(pitch)<0.35f && fabsf(roll)<0.30f) {
+        ++imu_diag.gyro_only;
+        ++imu_diag.shock_ticks;
+        return IMU_OK;
+    }
+#else
+    (void)pitch; (void)roll;
+#endif
+    return fault;
+}
+
+/* Body rates are already bias corrected. Keep tilt from the previous tick. */
+static inline void attitude_update(Attitude *v,const float a[3],float g2)
+{
+    float sr,cr,pitch=v->pitch,roll=v->roll;
+    float pitch_gain=0.002f;
+#ifdef FIXED_R11
+    /* A short calibration can include nearly constant body motion. Estimate
+       the residual Y bias from persistent gravity innovation. Both the rate
+       feedback and attitude propagation must use the same corrected gyro. */
+    float bias_gain=1.f;
+    pitch_gain=2.f*DT;
+    if (imu_diag.balancing) {
+        pitch_gain=0.60f*DT;
+        bias_gain=0.10f;
+    }
+    v->wy-=imu_diag.bias_delta;
+#elif defined(FIXED_R10)
+    /* Horizontal acceleration can look like tilt even with |a| near 1 g.
+       During balance trust the gyro over a longer (4 s) time scale. */
+    if (imu_diag.balancing) pitch_gain=0.0005f;
+#endif
+    sr=sinf(roll); cr=cosf(roll);
+    roll+=DT*(v->wx+tanf(pitch)*(sr*v->wy+cr*v->wz));
+    pitch+=DT*(cr*v->wy-sr*v->wz);
+#ifdef FULL_DEMO
+    /* Gravity innovation must not integrate a sustained turn as roll, or
+       braking as pitch. Project the estimated horizontal acceleration into
+       body coordinates. Keep the raw IMU diagnostics and fault checks intact. */
+    float gravity[3];
+    if (imu_diag.gyro_only) {
+        v->pitch=pitch;
+        v->roll=roll;
+        return;
+    }
+    if (imu_diag.moving && fabsf(pitch)<0.45f && fabsf(roll)<0.35f) {
+        float ax=fmaxf(-2.4f,fminf(2.4f,imu_diag.forward_acc))/9.81f;
+        float ay=fmaxf(-3.5f,fminf(3.5f,imu_diag.speed*v->wz))/9.81f;
+        float z=ax*sinf(pitch);
+        gravity[0]=a[0]-ax*cosf(pitch);
+        gravity[1]=a[1]-z*sr-ay*cr;
+        gravity[2]=a[2]-z*cr+ay*sr;
+        a=gravity;
+        g2=a[0]*a[0]+a[1]*a[1]+a[2]*a[2];
+#ifdef FIXED_R11
+        bias_gain=0.f;
+#endif
+    }
+#endif
+    /* Slow gravity correction near 1 g. Gyro supplies fast feedback. */
+    if (fabsf(g2-1)<0.12f) {
+        float error=atan2f(-a[0],sqrtf(a[1]*a[1]+a[2]*a[2]))-pitch;
+#ifdef FIXED_R11
+        /* Bound the contribution from chassis acceleration and shock.
+           Freeze bias adaptation away from upright and during rapid rotation. */
+        if (fabsf(pitch)<0.90f && fabsf(roll)<0.35f && fabsf(v->wy)<0.6f) {
+            float innovation=error;
+            if (innovation>0.12f) innovation=0.12f;
+            if (innovation< -0.12f) innovation=-0.12f;
+            imu_diag.bias_delta-=DT*bias_gain*innovation;
+            if (imu_diag.bias_delta>0.04f) imu_diag.bias_delta=0.04f;
+            if (imu_diag.bias_delta< -0.04f) imu_diag.bias_delta=-0.04f;
+        }
+#endif
+        pitch+=pitch_gain*error;
+        roll+=0.002f*(atan2f(a[1],a[2])-roll);
+    }
+    v->pitch=pitch; v->roll=roll;
+}
+#endif
