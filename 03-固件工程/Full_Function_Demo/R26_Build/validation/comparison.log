@@ -1,0 +1,15 @@
+PASS -1 bump
+PASS -1 prolonged
+PASS -1 stale
+PASS -1 pitch
+PASS -1 roll
+PASS -1 repeat
+PASS -1 swap
+PASS 1 bump
+PASS 1 prolonged
+PASS 1 stale
+PASS 1 pitch
+PASS 1 roll
+PASS 1 repeat
+PASS 1 swap
+Completed 384

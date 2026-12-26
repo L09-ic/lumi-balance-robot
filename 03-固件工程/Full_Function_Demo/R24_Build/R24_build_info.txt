@@ -1,0 +1,9 @@
+FULL_FUNCTION_DEMO R24 | offline build | not flashed
+Keil full rebuild: 0 errors, 0 warnings
+25 files match User and 25 baseline files match R23_Build/R23_User
+Changed: balance.c, main.c, stand.c, stand.h
+HEX file bytes: 242504
+Intel HEX records: 5392, checksums verified, unique EOF
+Flash image: 86196 bytes, 0x08000000..0x080150b3
+MSP 0x24016400, reset vector 0x080003a1
+SHA-256: fd24173f1be129fbe0886012956eca50fb5fed53b49538e43f704b5640282de7

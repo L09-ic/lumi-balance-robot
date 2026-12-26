@@ -1,0 +1,27 @@
+OK up 20 CH2=1175 drag=0 tilt=2.47 margin=13.90 peak=1.17 hits=1 gyro=0 x=2.42 entry=0.521 yaw=0.058 cleared
+OK up 20 CH2=1175 drag=1 tilt=5.29 margin=15.23 peak=1.14 hits=1 gyro=0 x=2.54 entry=0.544 yaw=0.039 cleared
+OK up 20 CH2=1200 drag=0 tilt=3.25 margin=12.06 peak=1.26 hits=1 gyro=0 x=2.88 entry=0.601 yaw=0.067 cleared
+OK up 20 CH2=1200 drag=1 tilt=5.28 margin=13.98 peak=1.26 hits=1 gyro=0 x=2.98 entry=0.622 yaw=0.040 cleared
+OK up 20 CH2=1225 drag=0 tilt=3.38 margin=11.47 peak=1.39 hits=1 gyro=0 x=3.29 entry=0.654 yaw=0.060 cleared
+OK up 20 CH2=1225 drag=1 tilt=5.27 margin=17.90 peak=1.22 hits=1 gyro=0 x=3.42 entry=0.675 yaw=0.040 cleared
+OK up 30 CH2=1175 drag=0 tilt=6.99 margin=3.79 peak=5.06 hits=1 gyro=0 x=2.37 entry=0.521 yaw=0.050 cleared
+OK up 30 CH2=1175 drag=1 tilt=7.64 margin=8.98 peak=5.04 hits=1 gyro=0 x=2.38 entry=0.543 yaw=0.069 cleared
+OK up 30 CH2=1200 drag=0 tilt=6.22 margin=8.56 peak=1.69 hits=1 gyro=0 x=2.84 entry=0.600 yaw=0.098 cleared
+OK up 30 CH2=1200 drag=1 tilt=5.98 margin=11.83 peak=1.68 hits=1 gyro=0 x=2.96 entry=0.620 yaw=0.040 cleared
+OK up 30 CH2=1225 drag=0 tilt=7.83 margin=7.23 peak=1.81 hits=1 gyro=0 x=3.22 entry=0.652 yaw=0.118 cleared
+OK up 30 CH2=1225 drag=1 tilt=6.19 margin=12.97 peak=1.57 hits=1 gyro=0 x=3.36 entry=0.674 yaw=0.042 cleared
+OK wall 100 CH2=1175 drag=0 tilt=2.10 margin=15.05 peak=4.49 hits=1 gyro=0 x=0.83 entry=0.520
+OK wall 100 CH2=1175 drag=1 tilt=3.01 margin=15.30 peak=4.48 hits=1 gyro=0 x=0.83 entry=0.542
+OK wall 100 CH2=1200 drag=0 tilt=2.79 margin=11.78 peak=5.32 hits=1 gyro=2 x=0.83 entry=0.598
+OK wall 100 CH2=1200 drag=1 tilt=3.94 margin=12.15 peak=5.37 hits=1 gyro=4 x=0.84 entry=0.618
+OK wall 100 CH2=1225 drag=0 tilt=4.09 margin=8.84 peak=5.82 hits=1 gyro=1 x=0.83 entry=0.650
+OK wall 100 CH2=1225 drag=1 tilt=4.80 margin=12.09 peak=5.84 hits=1 gyro=0 x=0.84 entry=0.672
+OK wall 300 CH2=1175 drag=0 tilt=3.50 margin=17.60 peak=1.22 hits=1 gyro=3 x=0.71 entry=0.518
+OK wall 300 CH2=1175 drag=1 tilt=5.72 margin=19.72 peak=1.28 hits=1 gyro=3 x=0.69 entry=0.539
+OK wall 300 CH2=1200 drag=0 tilt=3.70 margin=17.02 peak=1.37 hits=1 gyro=3 x=0.71 entry=0.591
+OK wall 300 CH2=1200 drag=1 tilt=5.84 margin=17.30 peak=1.53 hits=1 gyro=5 x=0.66 entry=0.611
+OK wall 300 CH2=1225 drag=0 tilt=3.95 margin=16.00 peak=1.43 hits=1 gyro=3 x=0.71 entry=0.643
+OK wall 300 CH2=1225 drag=1 tilt=5.96 margin=16.48 peak=1.65 hits=1 gyro=4 x=0.65 entry=0.663
+OK wall 100 CH2=1255 drag=0 tilt=4.87 margin=8.22 peak=6.20 hits=1 gyro=1 x=0.82 entry=0.706
+OK wall 100 CH2=1255 drag=1 tilt=5.56 margin=8.14 peak=6.27 hits=1 gyro=8 x=0.83 entry=0.731
+PASS 26 impact and reversal cases

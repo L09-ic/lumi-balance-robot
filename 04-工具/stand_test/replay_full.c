@@ -261,7 +261,22 @@ float read_idle_z(void) { return imu_diag.z_delta; }
 /* Optional closed loop through the production attitude estimator. */
 #include "attitude_filter.h"
 static int use_filter;
+static int torque_state(void)
+{
+#ifdef FULL_SELF_RIGHT
+    return state==HOLD || state==RISING;
+#else
+    return state==HOLD;
+#endif
+}
 static float filter_pitch, filter_roll;
+static int filter_passive;
+void seed_imu(float pitch, float roll)
+{
+    filter_pitch=pitch;
+    filter_roll=roll;
+    filter_passive=1;
+}
 void inject_acc(float x, float y, float z)
 {
     use_filter=1;
@@ -276,7 +291,7 @@ int imu_sample(Attitude *a)
     if (inject_idle_z) a->wz += imu_diag.gyro[2] - imu_diag.z_delta;
 #endif
     if (h_fault == 5) { imu_diag.fault = IMU_STALE; return 0; }
-    if (use_filter && state==HOLD) {
+    if (use_filter && (torque_state() || filter_passive)) {
         float *g=imu_diag.acc;
         float g2=g[0]*g[0]+g[1]*g[1]+g[2]*g[2];
         if (attitude_accel_check(g2,g[2],filter_pitch,filter_roll)!=IMU_OK) return 0;
@@ -340,7 +355,7 @@ static int HAL_FDCAN_AddMessageToTxFifoQ(FDCAN_HandleTypeDef *h,
     }
     /* MIT torque frame. */
     if (h_fault == 55 && i == LA) return 1; /* injected TX failure */
-    if (!(state == HOLD && h_enabled[i] && !d[5] && !d[4] && !d[3] && d[6] < 16))
+    if (!(torque_state() && h_enabled[i] && !d[5] && !d[4] && !d[3] && d[6] < 16))
         HFAIL("command invariant state=%d i=%d en=%d d=%02X %02X %02X %02X %02X %02X %02X %02X",
               (int)state, i, h_enabled[i], d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]);
     h_effort[i] = addr[i].sign * (((((d[6] << 8) | d[7]) * 2.f / 4095) - 1)) * driver[i].tmax;
@@ -352,6 +367,13 @@ static int HAL_FDCAN_AddMessageToTxFifoQ(FDCAN_HandleTypeDef *h,
         float scale = i % 3 == 2 ? ratio / 15.76470588f : 1.f;
         if (i%3!=2 && drop_joint_boost(&bal)) max_t=LANDING_JOINT_CAP;
         if (i%3==2 && wheel_recovery(&bal)) max_t=driver[i].tmax/scale;
+#ifdef FULL_SELF_RIGHT
+#ifdef RISE_JOINT_CAP
+        if (state==RISING) max_t=i%3==2 ? RISE_WHEEL_CAP : RISE_JOINT_CAP;
+#else
+        if (state==RISING) max_t=i%3==2 ? RISE_WHEEL_CAP : JOINT_CAP;
+#endif
+#endif
         if (!(fabsf(h_effort[i]) <= max_t * scale + 1.e-5f))
             HFAIL("wire cap i=%d effort=%.6f max=%.6f", i, h_effort[i], max_t * scale);
         if (i % 3 == 2) {
@@ -558,7 +580,7 @@ int run_tick(Sample *in, float *out, int sw, int command, int error)
     /* Normal ticks send six torque frames.  With FULL_HOLD_NO_AUTO_STOP a
        tolerated HOLD fault (CAN/IMU/DRIVE/LEGS/TX) skips motor_command for
        that tick, so zero frames is legitimate while state stays HOLD. */
-    if (state == HOLD) {
+    if (torque_state()) {
         if (h_cmd_frames != 6 && !(hold_relaxed() && h_cmd_frames == 0))
             HFAIL("command frames=%d in HOLD (tolerant=%u why=%s)", h_cmd_frames,
                   tolerant, tolerant_why);

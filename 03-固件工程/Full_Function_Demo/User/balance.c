@@ -21,7 +21,7 @@ static float limit(float x, float cap)
     return x > cap ? cap : (x < -cap ? -cap : x);
 }
 
-static int solve(Leg *r, const Sample *s, int n)
+static int solve(Leg *r, const Sample *s, int n, int support)
 {
     const float u=0.090f, v=0.160f, e=0.0475f;
     float qa=s->pos[n], qe=s->pos[n+1], va=s->vel[n], ve=s->vel[n+1];
@@ -33,7 +33,9 @@ static int solve(Leg *r, const Sample *s, int n)
        can lean/drive without nuisance trips; HOLD also tolerates any
        remaining out-of-window ticks instead of disabling the drives.
        qA=pi/2+qa and qE=pi/2+qe in the contact model. */
-    if (!(qa>27.5f*DEG && qa<83.5f*DEG && qe< -27.5f*DEG && qe> -83.5f*DEG)) return 0;
+    if (support) {
+        if (!(qa>25*DEG && qa<86*DEG && qe< -25*DEG && qe> -86*DEG)) return 0;
+    } else if (!(qa>27.5f*DEG && qa<83.5f*DEG && qe< -27.5f*DEG && qe> -83.5f*DEG)) return 0;
     a=-u*sinf(qa); b=u*cosf(qa);
     c=-u*sinf(qe); d=u*cosf(qe);
     dx=2*e+c-a; dz=d-b;
@@ -44,7 +46,7 @@ static int solve(Leg *r, const Sample *s, int n)
     l=sqrtf(x*x+z*z);
     /* Keep the start screen unchanged. In HOLD allow measured travel
        around both CH3 endpoints, within the 92..214 mm gain fit. */
-    if (!(l>0.098f && l<0.210f && z>0)) return 0;
+    if (!(l>(support?.085f:.098f) && l<(support?.225f:.210f) && z>0)) return 0;
     g=x+e-a; i=z-b; j=x-e-c; k=z-d;
     det=g*k-i*j;
     if (!(fabsf(det)>0.0001f)) return 0;
@@ -62,6 +64,30 @@ static int solve(Leg *r, const Sample *s, int n)
     r->housing=n==LA ? (-m*(g*j+i*k)-g*a-i*b)/(v*v)*va+t*ve
                      : -m*va+(t*(j*g+k*i)-j*c-k*d)/(v*v)*ve;
     return 1;
+}
+
+/* Estimate both roller clearances on the local tire plane from the
+   assembled roller centres (m). X forward, Y left, Z up. Allow negative
+   clearance during a fall, but require a plausible rest pose to restart. */
+int support_pair(const Sample *s,float tolerance,int resting)
+{
+    float p=s->imu.pitch, roll=s->imu.roll;
+    float sp,cp,cr,sr,front,offset;
+    int i;
+    if (!(fabsf(p)>24*DEG && fabsf(p)<72*DEG && fabsf(roll)<7*DEG)) return 0;
+    sp=sinf(p); cp=cosf(p); cr=cosf(roll); sr=sinf(roll);
+    front=p>0.f ? .163f : -.164f;
+    offset=p>0.f ? .07865f : .08065f;
+    for (i=0;i<2;i++) {
+        Leg leg;
+        float gap,x,z,side=i ? -1.f : 1.f;
+        if (!solve(&leg,s,3*i,1)) return 0;
+        x=-leg.l*sinf(leg.angle);
+        z=leg.l*cosf(leg.angle);
+        gap=.058f-(front-x)*sp+cp*((z-.03956f)*cr+side*(offset-.1325f)*sr);
+        if (!(gap<=tolerance && (!resting || gap>=-tolerance))) return 0;
+    }
+    return p>0.f ? 1 : -1;
 }
 
 static int check_pose(Balance *b, const Sample *s, Leg r[2], int starting, int check_wheels)
@@ -97,7 +123,7 @@ static int check_pose(Balance *b, const Sample *s, Leg r[2], int starting, int c
     }
     for (i=0;i<2;i++) {
         n=3*i;
-        if (!solve(&r[i],s,n)) { why="LEGS"; return 0; }
+        if (!solve(&r[i],s,n,0)) { why="LEGS"; return 0; }
         b->length[i]=r[i].l;
         b->tilt[i]=r[i].angle+a->pitch;
         if (enforce) {
@@ -275,6 +301,7 @@ int balance_step(Balance *b, const Sample *s, float out[N], int starting, const 
 #ifdef FULL_DEMO
     float previous_speed=b->speed_cmd;
     int arrest=0, preload=0, climb=0, lift=0;
+    int compression_hit, step_response, fast_step;
     float boost=0.f;
     unsigned hold;
     {
@@ -312,12 +339,19 @@ int balance_step(Balance *b, const Sample *s, float out[N], int starting, const 
 #ifdef FULL_DEMO
     track_drop(b,r,a);
     /* Compare instantaneous ground speed to the previous filtered value.
-       Ignore braking, wheel overspeed on a drop and stationary stick-slip. */
+       Exclude ordinary braking, wheel overspeed on a drop and stationary stick-slip. */
     if (b->impact) --b->impact;
+    /* After stick release or above the usual approach band, require
+       simultaneous rapid wheel deceleration and leg compression. */
+    compression_hit=(b->stick_speed==0.f ||
+        (b->stick_speed>0.f && b->speed>=1.40f)) && b->speed_cmd>.15f &&
+        b->speed>.23f && b->speed<1.80f && fabsf(b->turn_cmd)<.20f &&
+        fabsf(b->leg_rate)<.005f && fabsf(b->leg_cmd-.15f)<.01f &&
+        b->speed-omega*.034f>.08f && (r[0].dl+r[1].dl)<-.12f;
     if (!b->drop_ticks && !b->impact && b->motion_used && !b->blocked &&
-        fabsf(b->speed_cmd)>.12f && b->stick_speed*b->speed_cmd>0.f &&
+        fabsf(b->speed_cmd)>.12f && (b->stick_speed*b->speed_cmd>0.f || compression_hit) &&
         b->speed*b->speed_cmd>0.f && fabsf(b->speed)>.15f &&
-        fabsf(b->speed)<1.40f && fabsf(b->speed)<fabsf(b->speed_cmd)+.16f &&
+        (compression_hit || (fabsf(b->speed)<1.40f && fabsf(b->speed)<fabsf(b->speed_cmd)+.16f)) &&
         fabsf(l-b->leg_cmd)<.007f && fabsf(a->roll)<.15f &&
         ((b->speed-omega*.034f)*(b->speed>0.f?1.f:-1.f)>IMPACT_SPEED_DROP ||
          (b->forward_g*b->speed< -1.f && rate*b->speed<0.f))) {
@@ -328,6 +362,7 @@ int balance_step(Balance *b, const Sample *s, float out[N], int starting, const 
         b->approach_speed=fabsf(b->speed);
         b->curb=CURB_NONE;
         b->wheel_block=0;
+        b->frontal_step=0;
         /* Chassis contact can stop the body while the wheels keep moving. */
         b->body_hit=b->forward_g*b->speed< -1.f && rate*b->speed<0.f;
         ++b->hits;
@@ -336,6 +371,8 @@ int balance_step(Balance *b, const Sample *s, float out[N], int starting, const 
         /* A lifting wheel shortens the leg. A wheel pinned against a
            vertical face can spin up without any corresponding compression. */
         b->wheel_block=b->impact_length-l<.00065f && rate*b->impact_dir>0.f;
+        /* Latch once. One-sided compression suggests an oblique edge. */
+        b->frontal_step=!b->wheel_block && fabsf(r[0].l-r[1].l)<.0012f;
     }
     arrest=b->wheel_block && b->impact>IMPACT_TICKS-IMPACT_ARREST_TICKS;
 #endif
@@ -354,6 +391,13 @@ int balance_step(Balance *b, const Sample *s, float out[N], int starting, const 
         } else if (b->approach_speed<.48f) b->curb=CURB_ROLLING;
     }
     if (b->curb && b->stick_speed*b->impact_dir<=0.f) b->curb=CURB_NONE;
+    /* R24: wait for the 8 ms wheel probe. Keep wall, drop and turning
+       responses separate. Faster approaches are outside the lift band. */
+    step_response=b->impact && b->frontal_step &&
+        !starting && !b->body_hit && !b->wheel_block && !b->blocked &&
+        !b->drop_ticks && b->impact_dir>0.f && fabsf(b->turn_cmd)<.20f &&
+        fabsf(b->leg_cmd-.150f)<.010f && fabsf(b->leg_rate)<.005f;
+    fast_step=step_response && b->approach_speed>1.f;
     /* Lift only on a steep edge with enough approach speed. Maintain
        support until the chassis moves over the wheel. At higher speed,
        return to traction sooner to preserve hip travel. */
@@ -635,6 +679,21 @@ int balance_step(Balance *b, const Sample *s, float out[N], int starting, const 
 #endif
     roll=275*a->roll+5.5f*a->wx;
 #ifdef FULL_DEMO
+    /* At low speed allow the full climb interval before correcting
+       nose-down pitch. Keep speed demand unchanged. Fade over 80 ms. */
+    if (step_response && !b->blocked) {
+        unsigned delay=fast_step ? 25U : IMPACT_CLIMB_TICKS;
+        float fade=assist_fraction((float)b->impact/40.f);
+        if (fast_step) u[1]+=fade*limit(.85f*a->wy,.90f);
+        if (b->impact<IMPACT_TICKS-delay && a->pitch>.012f && !preload &&
+            /* On a slow climb, give heading control priority when a tire
+               hangs up and the two sides begin to diverge. */
+            (fast_step || (fabsf(r[0].l-r[1].l)<.0035f &&
+                           fabsf(b->yaw-b->yawref)<.10f))) {
+            float tilt=limit(a->pitch-.012f,.16f);
+            u[1]+=fade*limit((fast_step ? 4.f : 2.f)*tilt+.30f*fmaxf(a->wy,0.f),fast_step ? 0.85f : .60f);
+        }
+    }
     /* Rate-dependent return damping: blend, rather than switch, at the
        approach/return boundary. Preserve the normal 15 N force bound. */
     if (!starting && !b->impact && !b->drop_ticks &&
@@ -680,6 +739,9 @@ int balance_step(Balance *b, const Sample *s, float out[N], int starting, const 
         /* Opposite lower links carry the hubs. Offset the opposite axial
            reactions using the local mount slope near 150 mm (rad/m). */
         if (arrest && impact_drive(b)) force+=3.5f*side*limit(u[0],2.87f);
+        /* Allow early leg compression for 140 ms, then restore full
+           damping. Keep the support force within its existing bounds. */
+        if (fast_step && b->impact>IMPACT_TICKS-70U) force+=36.f*limit(r[i].dl,.6f);
 #endif
         force=limit(force,45);
         if (force<0) force=0;
@@ -742,12 +804,12 @@ int balance_step(Balance *b, const Sample *s, float out[N], int starting, const 
     }
     /* R21 candidate: when an external disturbance pushes a moving joint
        toward a mechanical stop, use a bounded restoring term before the
-       normal caps. Only normal low-speed control, nominal height, and valid
-       geometry reach this path. Do not alter impact or landing schedules. */
+       normal caps. Also predict joint travel on fast frontal steps at
+       nominal height. Exclude wall arrest and landing schedules. */
 #ifdef FULL_DEMO
-    if (!starting && !b->impact && !b->drop_ticks &&
+    if (!starting && (!b->impact || fast_step) && !b->drop_ticks &&
         fabsf(b->leg_cmd-.150f)<.010f && fabsf(b->leg_rate)<.005f &&
-        fabsf(b->speed_cmd)<1.20f && fabsf(b->turn_cmd)<.05f &&
+        (fast_step || fabsf(b->speed_cmd)<1.20f) && fabsf(b->turn_cmd)<.05f &&
         (fabsf(b->speed-b->speed_cmd)>.12f || fabsf(a->wx)>.40f ||
          fabsf(a->wy)>.40f || fabsf(theta)>.12f)) {
         for (i=0;i<N;i++) {
@@ -755,8 +817,8 @@ int balance_step(Balance *b, const Sample *s, float out[N], int starting, const 
             if (i%3==2) continue;
             sign=s->pos[i]>=0.f?1.f:-1.f;
             q=sign*s->pos[i]; dq=sign*s->vel[i];
-            /* Keep the R21 restoring contribution during high speed
-               centered-stick braking. Blend only the R22 increment. */
+            /* Blend the R22 increment during normal braking. Keep full
+               predictive protection during a fast frontal step. */
             float p21=q+.040f*dq, t21=0.f, t22=0.f, w=1.f;
             predict=q+.060f*dq;
             if (dq>0.f && p21>78.f*DEG)
@@ -767,7 +829,7 @@ int balance_step(Balance *b, const Sample *s, float out[N], int starting, const 
                 t22=-sign*limit(22.f*(predict-76.f*DEG),1.00f);
             else if (dq<0.f && predict<35.f*DEG)
                 t22=sign*limit(22.f*(35.f*DEG-predict),1.00f);
-            if (b->motion_used && fabsf(b->stick_speed)<.03f)
+            if (!fast_step && b->motion_used && fabsf(b->stick_speed)<.03f)
                 w=assist_fraction((1.20f-fabsf(b->speed))/.40f);
             out[i]+=t21+w*(t22-t21);
         }

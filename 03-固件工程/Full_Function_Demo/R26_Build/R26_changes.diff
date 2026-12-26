@@ -1,0 +1,215 @@
+--- a/User/attitude_filter.h
++++ b/User/attitude_filter.h
+@@ -17,6 +17,15 @@
+     if (imu_diag.rising && fault!=IMU_OK) {
+         if (imu_diag.gyro_only>=(fabsf(pitch)<.35f?55U:20U) || !(fabsf(pitch)<1.20f && fabsf(roll)<.25f))
+             return fault;
++        ++imu_diag.gyro_only;
++        ++imu_diag.shock_ticks;
++        return IMU_OK;
++    }
++    /* A bump can invalidate gravity even with a neutral stick. Bridge
++       at most 32 ms on fresh gyro data in the pitch recovery region. */
++    if (fault!=IMU_OK && imu_diag.balancing && !imu_diag.rising &&
++        fabsf(pitch)>=.35f && fabsf(pitch)<.96f && fabsf(roll)<.25f) {
++        if (imu_diag.gyro_only>=16U) return fault;
+         ++imu_diag.gyro_only;
+         ++imu_diag.shock_ticks;
+         return IMU_OK;
+--- a/User/main.c
++++ b/User/main.c
+@@ -76,7 +76,7 @@
+     MX_FDCAN2_Init();
+ 
+     SBUS_Start();
+-    printf("\r\nFULL_FUNCTION_DEMO R25 | R41 balance + motion + ToF | FreeRTOS | CH6 arm | DMA %p\r\n",
++    printf("\r\nFULL_FUNCTION_DEMO R26 | R41 balance + motion + ToF | FreeRTOS | CH6 arm | DMA %p\r\n",
+            SBUS_GetRxBuffer());
+     printf("TOF: front=UART7/PE7 rear=USART10/PE2 115200 8N1; warning in all states except TRIPPED/STOP\r\n");
+     if ((uint32_t)SBUS_GetRxBuffer() < 0x24000000U ||
+--- a/User/motor.c
++++ b/User/motor.c
+@@ -327,7 +327,8 @@
+ 
+ int motor_command(const float out[N], float ramp, int recovery, int landing)
+ {
+-    const float joint_cap=landing ? LANDING_JOINT_CAP : JOINT_CAP;
++    const float joint_cap=landing==MOTOR_RIGHTING ? RISE_JOINT_CAP :
++                          landing ? LANDING_JOINT_CAP : JOINT_CAP;
+     /* Pure MIT feed-forward. Both 12-bit gains are exactly zero. */
+     uint8_t data[8]={0x80,0,0x80,0,0,0,0,0};
+     int i,code,floor_code;
+--- a/User/self_right.h
++++ b/User/self_right.h
+@@ -5,7 +5,7 @@
+    deadlines. A low switch qualifies a single attempt, never a high retry. */
+ typedef struct {
+     unsigned low_ticks, ticks, upright, contact_ticks;
+-    uint32_t low_at;
++    uint32_t low_at, contact_at;
+     int direction, active, lifted;
+     float rate, speed, initial[N];
+ } Righting;
+@@ -70,7 +70,7 @@
+     const Attitude *a=&sample.imu;
+     int n,quiet=1;
+     float mean=.5f*(sample.vel[LW]+sample.vel[RW]);
+-    float wheel, ramp, push;
++    float wheel, ramp, push, fold, posture;
+     float lean=rise.direction*a->pitch;
+     unsigned k=rise.ticks++;
+     if (!sticks_centered()) return "RISE_STICK";
+@@ -92,6 +92,11 @@
+     /* Capture drift as upright is approached. A small CoM offset and
+        gearbox drag can otherwise keep both wheels rolling at handoff. */
+     if (k>430U) wheel+=rise_limit((k-430U)/150.f,1.f)*.05f*rise_limit(rise.speed,5.f);
++    /* Preload with a longer leg, then pull the legs in as wheel torque
++       rises (422..484 ms). Return to the capture posture at 720..920 ms. */
++    fold=k<211U ? 0.f : k<242U ? (k-211U)/31.f : 1.f;
++    posture=51.f+16.f*fold;
++    if (k>360U) posture+=(62.f-posture)*rise_limit((k-360U)/100.f,1.f);
+     for (n=0;n<N;n+=3) {
+         int j;
+         float w=sample.vel[n+2];
+@@ -100,17 +105,31 @@
+         for (j=n;j<n+2;j++) {
+             float sign=j==n ? 1.f : -1.f;
+             float q=sign*sample.pos[j], dq=sign*sample.vel[j];
++            float target=(posture-sign*rise.direction*(1.f-fold))*DEG;
++            float margin=q+.028f*dq-76*DEG;
+             float t, blend=k<150U ? k/150.f : 1.f;
+             if (!k) rise.initial[j]=q;
+-            t=9.f*(rise.initial[j]+blend*(62*DEG-rise.initial[j])-q)-.21f*dq;
++            t=9.f*(rise.initial[j]+blend*(target-rise.initial[j])-q)-.21f*dq;
+             if (!(q>25*DEG && q<86*DEG && fabsf(dq)<19.f)) return "RISE_HIP";
+             if (k>=200U && !(q>27.5f*DEG && q<83.5f*DEG)) return "RISE_TRAVEL";
+-            if (k==200U && fabsf(q-62*DEG)>13*DEG) return "RISE_FOLD";
++            if (k==200U && fabsf(q-target)>13*DEG) return "RISE_FOLD";
+             if (fabsf(dq)>1.5f) quiet=0;
+-            torque[j]=sign*rise_limit(t,1.95f)*ramp;
++            /* Extra torque is only available in the direction away from
++               the upper stop, using a 28 ms travel prediction. */
++            if (k>=200U && q>60*DEG && margin>0.f) {
++                t-=rise_limit(15.f*margin,1.4f);
++                t=fmaxf(t,-2.40f);
++            } else t=rise_limit(t,1.95f);
++            torque[j]=sign*fminf(t,1.95f)*ramp;
+         }
+         /* Leave one MIT quantisation step inside the shaft-side bound. */
+         torque[n+2]=rise_limit(push*(wheel+.018f*mean)-.018f*w,RISE_WHEEL_CAP-.01f)*ramp;
++        /* Withdraw only positive drive along the fall direction. Preserve
++           reverse braking and the independent 34 rad/s overspeed stop. */
++        if (w*rise.direction>18.f && torque[n+2]*rise.direction>0.f) {
++            float available=fmaxf(0.f,RISE_WHEEL_CAP-.01f-.12f*(rise.direction*w-18.f));
++            torque[n+2]=rise_limit(torque[n+2],available);
++        }
+     }
+     if (k>380U && quiet && fabsf(a->pitch)<5*DEG && fabsf(a->roll)<5*DEG &&
+         fabsf(a->wy)<.45f && fabsf(a->wx)<.55f && fabsf(a->wz)<.55f)
+--- a/User/stand.c
++++ b/User/stand.c
+@@ -134,6 +134,15 @@
+ static uint32_t retry_at;
+ #include "self_right.h"
+ 
++/* Preserve the original stop even if CH6 returns low or an OFF reply is
++   missing. No formatting or serial traffic in the fault path. */
++static struct {
++    char why[32];
++    uint32_t at;
++    unsigned ticks, contact;
++    Sample s;
++} last_stop;
++
+ #ifdef FIXED_R10
+ /* Last 10 seconds, retained across CH6 low until the next HOLD.
+    Buffer during control, format only after the drives confirm OFF. */
+@@ -401,6 +410,18 @@
+ {
+     /* Only a still-held HIGH request may auto-retry a failed enable.
+        CH6 low, SBUS loss or an emergency stop must go through a low first. */
++    if ((state==HOLD || rise.active) && !normal_exit) {
++        unsigned i=0;
++        while (i+1<sizeof(last_stop.why) && why[i]) {
++            last_stop.why[i]=why[i];
++            ++i;
++        }
++        last_stop.why[i]=0;
++        last_stop.at=now;
++        last_stop.s=sample;
++        last_stop.ticks=rise.ticks;
++        last_stop.contact=rise.contact_ticks;
++    }
+     soft_trip=(state==ENABLING)&&!rise.active&&!kill&&arm_switch==RC_HIGH;
+     memset(&rise,0,sizeof(rise));
+     if (!soft_trip) attempting=0;
+@@ -668,8 +689,20 @@
+        req is the capped request, not a claim that the driver accepted it.
+        tqraw is the driver-reported MIT torque code, with age per motor. */
+ #if defined(FIXED_R11) && !defined(FIXED_HOST)
++    if (!hot && last_stop.why[0]) {
++        const Sample *s=&last_stop.s;
++        snprintf(buf,sizeof(buf),
++            "[R26_LAST] ms=%lu why=%s rise_ms=%u contact_ms=%u P10=%d R10=%d wy100=%d "
++            "q10=%d,%d,%d,%d w100=%d,%d off=%u\r\n",
++            (unsigned long)last_stop.at,last_stop.why,2U*last_stop.ticks,2U*last_stop.contact,
++            (int)(s->imu.pitch*(10.f/DEG)),(int)(s->imu.roll*(10.f/DEG)),(int)(100.f*s->imu.wy),
++            (int)(s->pos[LA]*(10.f/DEG)),(int)(s->pos[LE]*(10.f/DEG)),
++            (int)(s->pos[RA]*(10.f/DEG)),(int)(s->pos[RE]*(10.f/DEG)),
++            (int)(100.f*s->vel[LW]),(int)(100.f*s->vel[RW]),off_mask);
++        log_write(buf);
++    }
+     snprintf(buf,sizeof(buf),
+-        "[R25] ms=%lu rc=%d ch2=%u ch4=%u v=%d w=%d x=%d ref=%d trim=%d comp=%d "
++        "[R26] ms=%lu rc=%d ch2=%u ch4=%u v=%d w=%d x=%d ref=%d trim=%d comp=%d "
+         "active=%d anchor=%d park=%u catch=%u imu=%u tol=%u why=%s "
+         "req=%d,%d,%d,%d,%d,%d tqraw=%u,%u,%u,%u,%u,%u age=%lu,%lu,%lu,%lu,%lu,%lu\r\n",
+         (unsigned long)now,rc_ok,(unsigned)(rc_ok?rc_frame.ch[1]:0),
+@@ -766,6 +799,7 @@
+     low=arm_switch==RC_LOW;
+     on=arm_switch==RC_HIGH;
+     if (state==HOLD || state==RISING) elapsed=now-started;
++    if (state==HOLD && now-rise.contact_at>3U) rise.contact_ticks=0;
+     if (hot && !on) {
+         normal_exit=low;
+         stop(low?"CH6":"SBUS",now); return;
+@@ -885,7 +919,7 @@
+         if (fault) { stop(fault,now); return; }
+         if (kill) { stop("STOP",now); return; }
+         if (rise.upright<25U) {
+-            if (!motor_command(torque,1.f,1,0)) stop("RISE_TX",now);
++            if (!motor_command(torque,1.f,1,MOTOR_RIGHTING)) stop("RISE_TX",now);
+             return;
+         }
+     }
+@@ -922,9 +956,15 @@
+     /* This hard stop precedes the relaxed HOLD path, including at a hip
+        stop where the ordinary leg solver would reject the measurement. */
+     {
+-        int dir=support_pair(&sample,.005f,0);
+-        if (dir) {
+-            if (++rise.contact_ticks>=3U) {
++        /* Both rollers on the same end must remain near the tire plane.
++           A bounce, a return towards upright or a missing sample breaks
++           continuity. Keep independent gross-tip and drive fault stops. */
++        int dir=support_pair(&sample,.002f,0);
++        rise.contact_at=now;
++        if (dir!=rise.direction) rise.contact_ticks=0;
++        rise.direction=dir;
++        if (dir && dir*sample.imu.wy>=-.20f) {
++            if (++rise.contact_ticks>=FALL_CONFIRM_TICKS) {
+                 stop(dir>0?"FALL_FRONT":"FALL_REAR",now);
+                 return;
+             }
+--- a/User/stand.h
++++ b/User/stand.h
+@@ -11,6 +11,9 @@
+                        {1,8,4,-1}, {1,6,3,-1}, {1,1,0,-1} }
+ #define IMU_AXES {1,2,3}  /* signed, one-based, right-handed permutation */
+ #define FULL_SELF_RIGHT 1
++#define FALL_CONFIRM_TICKS 40U
++#define RISE_JOINT_CAP 2.42f /* includes MIT rounding margin */
++#define MOTOR_RIGHTING 2
+ #define RISE_WHEEL_CAP 1.16f
+ #define ARM_CHANNEL 6     /* one-based SBUS two-position switch */
+ #define DT 0.002f

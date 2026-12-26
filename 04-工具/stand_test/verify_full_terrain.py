@@ -18,7 +18,7 @@ import plant
 
 
 def simulate(lib, name, events, seconds, step_mm=0, initial=150, mu=.7, drag=False, measure=False, filtered=False, kind="patch", wall_x=.9,
-             drop_angle=None):
+             drop_angle=None, observe=None, up_angle=0):
     if drop_angle is not None:
         assert kind == "down" and measure and filtered and step_mm > 0
     xml = plant.model(mu=mu)
@@ -40,8 +40,14 @@ def simulate(lib, name, events, seconds, step_mm=0, initial=150, mu=.7, drag=Fal
                          f'quat="{math.cos(a/2)} 0 0 {math.sin(a/2)}" '
                          'contype="1" conaffinity="2"/>')
         else:
-            edge = wall_x if kind == "wall" else .9
-            patch = f'<geom type="box" size="6 2 {h/2}" pos="{6+edge} 0 {h/2}" contype="1" conaffinity="2"/>'
+            edge = wall_x
+            if up_angle and kind=="up":
+                a=math.radians(up_angle)
+                patch=(f'<geom type="box" size="6 8 {h/2}" '
+                       f'pos="{edge+6*math.cos(a)} {6*math.sin(a)} {h/2}" '
+                       f'quat="{math.cos(a/2)} 0 0 {math.sin(a/2)}" contype="1" conaffinity="2"/>')
+            else:
+                patch = f'<geom type="box" size="6 2 {h/2}" pos="{6+edge} 0 {h/2}" contype="1" conaffinity="2"/>'
         xml = xml.replace("<worldbody>", "<worldbody>" + patch)
     elif step_mm:
         # 25 cm long raised patch in the left tire track only.
@@ -152,6 +158,8 @@ def simulate(lib, name, events, seconds, step_mm=0, initial=150, mu=.7, drag=Fal
             edge_x = max(d.geom_xpos[m,0] + sn/cs*d.geom_xpos[m,1] for m in tires)
             rows[-1].extend([landed, edge_x, lib.read_drops(),
                              max(abs(out[i]) for i in (0, 1, 3, 4)), lib.read_diagonal(), int(body_contact)])
+        if observe is not None:
+            observe(rows[-1], d, tires, out, a, stops)
         if body_contact or max(abs(a[12]), abs(a[13])) > .35 or lib.read_tolerant():
             break
     r = np.array(rows)

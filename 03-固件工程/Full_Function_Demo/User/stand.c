@@ -24,8 +24,8 @@
 #include <stdio.h>
 #include <math.h>
 
-typedef enum { MONITOR, READY, ENABLING, HOLD, TRIPPED } State;
-static const char *const labels[]={"MONITOR","READY","ENABLING","HOLD","TRIPPED"};
+typedef enum { MONITOR, READY, ENABLING, HOLD, TRIPPED, RISING } State;
+static const char *const labels[]={"MONITOR","READY","ENABLING","HOLD","TRIPPED","RISING"};
 static State state;
 static const char *reason="boot";
 static Balance bal;
@@ -132,6 +132,16 @@ static int latched;
 static int rejected;
 static int attempting;
 static uint32_t retry_at;
+#include "self_right.h"
+
+/* Preserve the original stop even if CH6 returns low or an OFF reply is
+   missing. No formatting or serial traffic in the fault path. */
+static struct {
+    char why[32];
+    uint32_t at;
+    unsigned ticks, contact;
+    Sample s;
+} last_stop;
 
 #ifdef FIXED_R10
 /* Last 10 seconds, retained across CH6 low until the next HOLD.
@@ -400,7 +410,20 @@ static void stop(const char *why, uint32_t now)
 {
     /* Only a still-held HIGH request may auto-retry a failed enable.
        CH6 low, SBUS loss or an emergency stop must go through a low first. */
-    soft_trip=(state==ENABLING)&&!kill&&arm_switch==RC_HIGH;
+    if ((state==HOLD || rise.active) && !normal_exit) {
+        unsigned i=0;
+        while (i+1<sizeof(last_stop.why) && why[i]) {
+            last_stop.why[i]=why[i];
+            ++i;
+        }
+        last_stop.why[i]=0;
+        last_stop.at=now;
+        last_stop.s=sample;
+        last_stop.ticks=rise.ticks;
+        last_stop.contact=rise.contact_ticks;
+    }
+    soft_trip=(state==ENABLING)&&!rise.active&&!kill&&arm_switch==RC_HIGH;
+    memset(&rise,0,sizeof(rise));
     if (!soft_trip) attempting=0;
     rejected=0;
     state=TRIPPED;
@@ -553,7 +576,7 @@ static void telemetry(uint32_t now)
         log_write(report);
         return;
     }
-    if (state==TRIPPED || state==HOLD) {
+    if (state==TRIPPED || state==HOLD || state==RISING) {
         snprintf(report,sizeof(report),
             "FULL %s %s ms=%u off=%02X/%02X tries=%u ch6=%u imu=%u can=%d "
             "PR10=%d,%d L10=%d,%d q10=%d,%d,%d,%d W100=%d,%d path=%d spd=%d yaw=%d "
@@ -666,8 +689,20 @@ static void aux_telemetry(uint32_t now)
        req is the capped request, not a claim that the driver accepted it.
        tqraw is the driver-reported MIT torque code, with age per motor. */
 #if defined(FIXED_R11) && !defined(FIXED_HOST)
+    if (!hot && last_stop.why[0]) {
+        const Sample *s=&last_stop.s;
+        snprintf(buf,sizeof(buf),
+            "[R26_LAST] ms=%lu why=%s rise_ms=%u contact_ms=%u P10=%d R10=%d wy100=%d "
+            "q10=%d,%d,%d,%d w100=%d,%d off=%u\r\n",
+            (unsigned long)last_stop.at,last_stop.why,2U*last_stop.ticks,2U*last_stop.contact,
+            (int)(s->imu.pitch*(10.f/DEG)),(int)(s->imu.roll*(10.f/DEG)),(int)(100.f*s->imu.wy),
+            (int)(s->pos[LA]*(10.f/DEG)),(int)(s->pos[LE]*(10.f/DEG)),
+            (int)(s->pos[RA]*(10.f/DEG)),(int)(s->pos[RE]*(10.f/DEG)),
+            (int)(100.f*s->vel[LW]),(int)(100.f*s->vel[RW]),off_mask);
+        log_write(buf);
+    }
     snprintf(buf,sizeof(buf),
-        "[R23] ms=%lu rc=%d ch2=%u ch4=%u v=%d w=%d x=%d ref=%d trim=%d comp=%d "
+        "[R26] ms=%lu rc=%d ch2=%u ch4=%u v=%d w=%d x=%d ref=%d trim=%d comp=%d "
         "active=%d anchor=%d park=%u catch=%u imu=%u tol=%u why=%s "
         "req=%d,%d,%d,%d,%d,%d tqraw=%u,%u,%u,%u,%u,%u age=%lu,%lu,%lu,%lu,%lu,%lu\r\n",
         (unsigned long)now,rc_ok,(unsigned)(rc_ok?rc_frame.ch[1]:0),
@@ -721,6 +756,12 @@ static void step(uint32_t now)
     if (state!=HOLD || arm_switch!=RC_HIGH) motion_init(&motion);
     if (state==TRIPPED) {
         service_stop(now);
+        /* Keep attitude current after the six OFF acknowledgements.
+           No CAN queries or enabling while the switch remains high. */
+        if (!hot && state==TRIPPED && !latched && !kill) {
+            imu_diag.balancing=imu_diag.moving=imu_diag.rising=0;
+            (void)imu_sample(&sample.imu);
+        }
         if (state!=TRIPPED) return;
         if (kill || latched) return;
         if (soft_trip) {
@@ -757,7 +798,8 @@ static void step(uint32_t now)
     link=arm_switch!=RC_LOST;
     low=arm_switch==RC_LOW;
     on=arm_switch==RC_HIGH;
-    if (state==HOLD) elapsed=now-started;
+    if (state==HOLD || state==RISING) elapsed=now-started;
+    if (state==HOLD && now-rise.contact_at>3U) rise.contact_ticks=0;
     if (hot && !on) {
         normal_exit=low;
         stop(low?"CH6":"SBUS",now); return;
@@ -766,7 +808,8 @@ static void step(uint32_t now)
         int poll_ok=1;
         if (!motor_poll(now,hot)) {
             if (hot) {
-                if (hold_relaxed()) { motor_abort(); hold_tolerate("CAN"); return; }
+                if (hold_relaxed() && fabsf(sample.imu.pitch)<24*DEG &&
+                    fabsf(sample.imu.roll)<20*DEG) { motor_abort(); hold_tolerate("CAN"); return; }
                 stop("CAN",now); return;
             }
             /* No motor ACK while passive is expected with the manual power
@@ -776,9 +819,10 @@ static void step(uint32_t now)
             poll_ok=0;
         }
 #ifdef FIXED_R10
-    imu_diag.balancing=(state==HOLD);
+    imu_diag.balancing=(state==HOLD || state==RISING);
     /* Previous solved wheel speed, filtered over 80 ms for dV/dt.
        Keep tracking the filter at rest so launch has no derivative kick. */
+    imu_diag.rising=state==RISING;
     imu_diag.moving=imu_diag.balancing && bal.motion_used;
     imu_diag.falling=bal.deep_drop && bal.drop_ticks>DROP_COOLDOWN;
     imu_diag.speed=imu_diag.balancing ? bal.speed : 0.f;
@@ -787,7 +831,8 @@ static void step(uint32_t now)
     if (!imu_diag.balancing) imu_diag.speed_lp=0.f;
 #endif
     if (!imu_sample(&sample.imu)) {
-        if (hold_relaxed()) { hold_measurement_fault("IMU"); return; }
+        if (hold_relaxed() && fabsf(sample.imu.pitch)<24*DEG &&
+            fabsf(sample.imu.roll)<20*DEG) { hold_measurement_fault("IMU"); return; }
         stop("IMU",now); return;
     }
 #ifdef FIXED_R40
@@ -803,18 +848,24 @@ static void step(uint32_t now)
     }
 
     if (!hot) {
+        int request;
         motors=poll_ok && motor_sample(&sample,now,PASSIVE);
+        request=rise_edge(motors,now);
         /* Arm only after CH6 was low at boot / after a stop. Once a high
            request is latched, keep retrying while high so a temporary pose
            or ACK failure does not force the operator to cycle the switch. */
         if (!link || !on) { attempting=0; rejected=0; }
-        if (on && motors && (state==READY || attempting) && due(now,retry_at)) {
+        if (on && motors && (request || state==READY || attempting) && due(now,retry_at)) {
             int valid;
             memset(&bal,0,sizeof(bal));
-            valid=balance_step(&bal,&sample,torque,1,NULL);
+            valid=request || balance_step(&bal,&sample,torque,1,NULL);
             if (!valid) {
                 rejected=1;
-                attempting=1;
+                /* A failed fallen-pose request must not re-arm by itself
+                   when someone subsequently picks the robot up. */
+                attempting=fabsf(sample.imu.pitch)<40*DEG &&
+                           fabsf(sample.imu.roll)<7*DEG &&
+                           !support_pair(&sample,.012f,0);
                 retry_at=now+RETRY_HOLD_MS;
                 state=MONITOR;
                 indicator=LED_STOP;
@@ -825,10 +876,12 @@ static void step(uint32_t now)
                 return;
             }
             new_run();
-            attempting=1;
+            rise.active=request;
+            rise.contact_ticks=0;
+            attempting=!request;
             indicator=LED_WAIT;
             hot=ALL_ON;
-            state=ENABLING; since=now; reason="ACK";
+            state=ENABLING; since=now; reason=request?"RISE_ACK":"ACK";
             if (!motor_switch(hot,1)) stop("ENABLE_TX",now);
             return;
         }
@@ -837,6 +890,10 @@ static void step(uint32_t now)
         else {
             indicator=state==READY?LED_READY:LED_WAIT;
             reason=!link?"NO_RC":!motors?"CHECK_DRIVES":!low?"SWITCH_LOW":"SWITCH_HIGH";
+            if (state==READY && fabsf(sample.imu.pitch)>24*DEG) {
+                if (rise.low_ticks>=50U) reason=rise.direction>0?"FRONT_READY":"REAR_READY";
+                else { indicator=LED_WAIT; reason="RISE_WAIT"; }
+            }
         }
         if (!motor_query()) motor_abort();
         return;
@@ -844,10 +901,29 @@ static void step(uint32_t now)
     }
 
     if (state==ENABLING) {
+        if (rise.active && !sticks_centered()) { stop("RISE_STICK",now); return; }
         if (!motor_sample(&sample,now,ALL_ON)) {
             if (now-since>=ENABLE_TIMEOUT_MS) stop("NO_ACK",now);
             return;
         }
+        if (rise.active) {
+            if (parked_side()!=rise.direction) { stop("RISE_START",now); return; }
+            state=RISING; started=now; reason=rise.direction>0?"RISE_FRONT":"RISE_REAR";
+            indicator=LED_WAIT;
+        }
+    }
+    if (state==RISING) {
+        const char *fault;
+        if (!motor_sample(&sample,now,ALL_ON)) { stop("RISE_DRIVE",now); return; }
+        fault=rise_control(now);
+        if (fault) { stop(fault,now); return; }
+        if (kill) { stop("STOP",now); return; }
+        if (rise.upright<25U) {
+            if (!motor_command(torque,1.f,1,MOTOR_RIGHTING)) stop("RISE_TX",now);
+            return;
+        }
+    }
+    if (state==ENABLING || state==RISING) {
         memset(&bal,0,sizeof(bal));
         if (!balance_step(&bal,&sample,torque,1,NULL)) { stop_at_limit("START",now); return; }
         memset(&bal,0,sizeof(bal));
@@ -866,12 +942,36 @@ static void step(uint32_t now)
         no_response[0]=no_response[1]=0;
 #endif
 #endif
-        started=now; state=HOLD; indicator=LED_HOLD; reason="STAND"; cycles=0;
+        /* Hips are already carrying weight after self-righting. */
+        cycles=rise.active ? 10U : 0U;
+        memset(&rise,0,sizeof(rise));
+        started=now; state=HOLD; indicator=LED_HOLD; reason="STAND";
         attempting=0;
     }
     if (!motor_sample(&sample,now,ALL_ON)) {
-        if (hold_relaxed()) { hold_measurement_fault("DRIVE"); return; }
+        if (hold_relaxed() && fabsf(sample.imu.pitch)<24*DEG &&
+            fabsf(sample.imu.roll)<20*DEG) { hold_measurement_fault("DRIVE"); return; }
         stop("DRIVE",now); return;
+    }
+    /* This hard stop precedes the relaxed HOLD path, including at a hip
+       stop where the ordinary leg solver would reject the measurement. */
+    {
+        /* Both rollers on the same end must remain near the tire plane.
+           A bounce, a return towards upright or a missing sample breaks
+           continuity. Keep independent gross-tip and drive fault stops. */
+        int dir=support_pair(&sample,.002f,0);
+        rise.contact_at=now;
+        if (dir!=rise.direction) rise.contact_ticks=0;
+        rise.direction=dir;
+        if (dir && dir*sample.imu.wy>=-.20f) {
+            if (++rise.contact_ticks>=FALL_CONFIRM_TICKS) {
+                stop(dir>0?"FALL_FRONT":"FALL_REAR",now);
+                return;
+            }
+        } else rise.contact_ticks=0;
+        if (fabsf(sample.imu.pitch)>=65*DEG || fabsf(sample.imu.roll)>=55*DEG) {
+            stop("FALL_TIP",now); return;
+        }
     }
 #ifdef FIXED_R11
     if (cycles>=10) {

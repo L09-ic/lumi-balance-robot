@@ -294,7 +294,7 @@ def build_full(work, strict=False, legacy=False):
     tag = ("legacy120" if legacy else "150") + ("_strict" if strict else "")
     stage = work / ("full_build_" + tag)
     stage.mkdir(parents=True, exist_ok=True)
-    for name in FULL_SOURCES:
+    for name in FULL_SOURCES + (["self_right.h"] if (FULL_USER / "self_right.h").exists() else []):
         shutil.copy2(FULL_USER / name, stage / name)
     shutil.copy2(FULL_CORE / "demo_config.h", stage / "demo_config.h")
     shutil.copy2(HERE / "replay_full.c", stage / "replay_full.c")

@@ -11,6 +11,25 @@ static inline ImuFault attitude_accel_check(float g2,float az,float pitch,float 
     ImuFault fault=(g2<0.16f || g2>6.25f) ? IMU_GRAVITY :
                    (az<0.2f ? IMU_AXIS : IMU_OK);
 #ifdef FULL_DEMO
+    /* Rapid hip motion briefly invalidates specific force. Integrate fresh
+       gyro samples across at most 40 ms of invalid force, or 110 ms near
+       upright. SPI, stale samples and IDs still fail. */
+    if (imu_diag.rising && fault!=IMU_OK) {
+        if (imu_diag.gyro_only>=(fabsf(pitch)<.35f?55U:20U) || !(fabsf(pitch)<1.20f && fabsf(roll)<.25f))
+            return fault;
+        ++imu_diag.gyro_only;
+        ++imu_diag.shock_ticks;
+        return IMU_OK;
+    }
+    /* A bump can invalidate gravity even with a neutral stick. Bridge
+       at most 32 ms on fresh gyro data in the pitch recovery region. */
+    if (fault!=IMU_OK && imu_diag.balancing && !imu_diag.rising &&
+        fabsf(pitch)>=.35f && fabsf(pitch)<.96f && fabsf(roll)<.25f) {
+        if (imu_diag.gyro_only>=16U) return fault;
+        ++imu_diag.gyro_only;
+        ++imu_diag.shock_ticks;
+        return IMU_OK;
+    }
     if (fault==IMU_OK || !imu_diag.moving || !imu_diag.balancing) imu_diag.gyro_only=0;
     else if (imu_diag.gyro_only<(imu_diag.falling?125U:55U) &&
              fabsf(pitch)<0.35f && fabsf(roll)<0.30f) {
@@ -53,7 +72,9 @@ static inline void attitude_update(Attitude *v,const float a[3],float g2)
        braking as pitch. Project the estimated horizontal acceleration into
        body coordinates. Keep the raw IMU diagnostics and fault checks intact. */
     float gravity[3];
-    if (imu_diag.gyro_only) {
+    /* During the bounded righting manoeuvre, translational acceleration
+       corrupts the gravity reference. Freeze bias learning until handoff. */
+    if (imu_diag.gyro_only || imu_diag.rising) {
         v->pitch=pitch;
         v->roll=roll;
         return;
@@ -75,6 +96,15 @@ static inline void attitude_update(Attitude *v,const float a[3],float g2)
     /* Slow gravity correction near 1 g. Gyro supplies fast feedback. */
     if (fabsf(g2-1)<0.12f) {
         float error=atan2f(-a[0],sqrtf(a[1]*a[1]+a[2]*a[2]))-pitch;
+#if defined(FULL_DEMO) && defined(FIXED_R11)
+        /* After disable, a folded leg can change the resting pitch by
+           tens of degrees. Reacquire gravity while stationary and passive. */
+        if (!imu_diag.balancing && fabsf(pitch+error)>.4f &&
+            fabsf(v->wy)<.10f && fabsf(v->wx)<.10f && fabsf(v->wz)<.10f) {
+            pitch_gain=.06f;
+            bias_gain=0.f;
+        }
+#endif
 #ifdef FIXED_R11
         /* Bound the contribution from chassis acceleration and shock.
            Freeze bias adaptation away from upright and during rapid rotation. */

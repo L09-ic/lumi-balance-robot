@@ -1,0 +1,12 @@
+; All mutable data in DMA1-accessible AXI SRAM, including SBUS.
+LR_IROM1 0x08000000 0x00100000 {
+  ER_IROM1 0x08000000 0x00100000 {
+    *.o (RESET, +First)
+    *(InRoot$$Sections)
+    .ANY (+RO)
+    .ANY (+XO)
+  }
+  RW_AXI 0x24000000 0x00050000 {
+    .ANY (+RW +ZI)
+  }
+}
