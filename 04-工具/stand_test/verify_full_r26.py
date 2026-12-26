@@ -18,7 +18,7 @@ from concurrent.futures import ProcessPoolExecutor
 RISING=5
 
 def run(task):
-    dll,sign,l,drag,mu,com,settle,verbose,profile=task
+    dll,sign,l,drag,mu,com,settle,verbose,profile,*fixture=task
     friction,hip_loss,damping,gain,lag,inertia=profiles[profile]
     p=model(mu=mu,com=(com,0),c=friction)
     for name in plant.HIP_NAMES:
@@ -27,7 +27,17 @@ def run(task):
         p.dof_damping[j]+=damping
     p.body_inertia[p.body('chassis').id]*=inertia
     mj.mj_setConst(p,mj.MjData(p))
-    d=init(p,sign,l,settle=settle)
+    d=init(p,sign,l,ang=fixture[0] if fixture else 0,settle=settle)
+    if len(fixture)==3:
+        # At zero roll the two idlers define the ground line. The
+        # lower of the two tires fixes pitch. The other may be clear.
+        right=init(p,sign,fixture[1],ang=fixture[2],settle=0)
+        if abs(right.qpos[5])>abs(d.qpos[5]):
+            d.qpos[:7]=right.qpos[:7]
+        d.qpos[12:]=right.qpos[12:]
+        mj.mj_forward(p,d)
+        z=[d.geom(i+'tire').xpos[2]-.068 for i in 'LR']
+        assert abs(min(z))<1.e-6 and max(z)<.18,z
     gapmax=0.;first_lift=None;pre_pitch=0;rollout=0.
     rollers=(1,2) if sign>0 else (3,4)
     out=host.Vec();delay=deque([np.zeros(6),np.zeros(6)]);effort=np.zeros(6)
@@ -52,10 +62,10 @@ def run(task):
                 st=lib.run_tick(host.Sample(*a),out,host.HIGH if k>=0 else host.LOW,0,host.ERR)
                 if lib.host_error_count():raise ValueError(lib.host_error_text())
                 if not seq or st!=seq[-1]:seq.append(st)
-                if k<0:
-                    mj.mj_step(p,d,nstep=4)
-                    continue
                 if k==0:pre_pitch=m.degrees(a[12])
+                if k<0 or (fixture and k==0 and st==host.ENABLING):
+                    if not fixture:mj.mj_step(p,d,nstep=4)
+                    continue
                 clearance=min(d.geom_xpos[i,2] for i in rollers)-.010
                 gapmax=max(gapmax,clearance)
                 if clearance>.01 and first_lift is None:first_lift=k*2
@@ -84,7 +94,7 @@ def run(task):
             ok=(st==host.HOLD and RISING in seq and not lib.read_tolerant() and
                 abs(a[12])<.07 and abs(a[13])<.07 and abs(d.qvel[0])<.10 and not stops.hits and rate<500*host.DEG and len(tail)==250 and np.ptp(tail)<.020)
             return dict(version=dll.parent.parent.name,profile=profile,side=sign,length=l,drag=drag,mu=mu,com=com,settle=settle,ok=int(ok),
-                initial_deg=round(pre_pitch,2),lift_ms=first_lift,clearance=round(gapmax*1000,1),spin=round(rollout,3),
+                fixture_deg=round(m.degrees(fixture[0]),1) if fixture else '',initial_deg=round(pre_pitch,2),lift_ms=first_lift,clearance=round(gapmax*1000,1),spin=round(rollout,3),
                 seq='-'.join(str(i) for i in seq),end=k,reason=lib.status_text().decode(),
                 tol=lib.read_tolerant(),pitch=round(m.degrees(a[12]),2),roll=round(m.degrees(roll),2),
                 opposite=round(m.degrees(tip),2),travel=round(travel,3),wheel=round(omega,1),

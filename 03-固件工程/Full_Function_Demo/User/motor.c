@@ -327,12 +327,14 @@ int motor_switch(DrivePhase scope, int enable)
 
 int motor_command(const float out[N], float ramp, int recovery, int landing)
 {
-    const float joint_cap=landing==MOTOR_RIGHTING ? RISE_JOINT_CAP :
+    const float normal_cap=landing==MOTOR_RIGHTING ? RISE_JOINT_CAP :
                           landing ? LANDING_JOINT_CAP : JOINT_CAP;
     /* Pure MIT feed-forward. Both 12-bit gains are exactly zero. */
     uint8_t data[8]={0x80,0,0x80,0,0,0,0,0};
     int i,code,floor_code;
     for (i=0;i<N;i++) {
+        float joint_cap=((landing & MOTOR_STAIRS) && (landing & (1<<(i/3)))) ?
+                        STAIR_JOINT_CAP : normal_cap;
         float t=addr[i].sign*out[i]*ramp;
         float wire_cap=WHEEL_CAP;
         float phys_cap=(i%3==2)?WHEEL_CAP:joint_cap;

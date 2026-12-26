@@ -366,6 +366,9 @@ static int HAL_FDCAN_AddMessageToTxFifoQ(FDCAN_HandleTypeDef *h,
         float ratio = i % 3 == 2 ? mock_ratio(i) : 15.76470588f;
         float scale = i % 3 == 2 ? ratio / 15.76470588f : 1.f;
         if (i%3!=2 && drop_joint_boost(&bal)) max_t=LANDING_JOINT_CAP;
+#ifdef STAIR_JOINT_CAP
+        if (i%3!=2 && (bal.stair_load & (1U<<(i/3))) && landing_active(&bal)) max_t=STAIR_JOINT_CAP;
+#endif
         if (i%3==2 && wheel_recovery(&bal)) max_t=driver[i].tmax/scale;
 #ifdef FULL_SELF_RIGHT
 #ifdef RISE_JOINT_CAP

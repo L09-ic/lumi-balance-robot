@@ -1,0 +1,11 @@
+FAIL {'height_mm': 150, 'ch2': 992, 'jitter': 0, 'drag': 0, 'ch4': 172, 'ref_mps': 0.0, 'body_mps': np.float64(-0.0001), 'cmd_span': np.float64(0.0), 'body_span': np.float64(0.01072), 'overshoot': np.float64(-0.0), 'cmd_accel': np.float64(0.0), 'yaw_rad_s': np.float64(5.0137), 'hip_margin_deg': np.float64(23.6), 'low_ms': np.float64(647.0), 'passed': 0}
+FAIL {'height_mm': 150, 'ch2': 992, 'jitter': 0, 'drag': 0, 'ch4': 1811, 'ref_mps': 0.0, 'body_mps': np.float64(-0.0002), 'cmd_span': np.float64(0.0), 'body_span': np.float64(0.00768), 'overshoot': np.float64(-0.0), 'cmd_accel': np.float64(0.0), 'yaw_rad_s': np.float64(-5.0156), 'hip_margin_deg': np.float64(23.6), 'low_ms': np.float64(652.0), 'passed': 0}
+50/52 handling cases
+Traceback (most recent call last):
+  File "C:\Users\Logic\Desktop\轮腿机器人调试\04-工具\stand_test\verify_full_handling.py", line 103, in <module>
+    main()
+    ~~~~^^
+  File "C:\Users\Logic\Desktop\轮腿机器人调试\04-工具\stand_test\verify_full_handling.py", line 92, in main
+    assert all(row["passed"] for row in rows)
+           ~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError

@@ -12,8 +12,10 @@
 #define IMU_AXES {1,2,3}  /* signed, one-based, right-handed permutation */
 #define FULL_SELF_RIGHT 1
 #define FALL_CONFIRM_TICKS 40U
-#define RISE_JOINT_CAP 2.42f /* includes MIT rounding margin */
+#define RISE_JOINT_CAP 2.87f /* includes MIT rounding margin */
 #define MOTOR_RIGHTING 2
+#define MOTOR_STAIRS 4 /* OR with the two-bit compression mask */
+#define STAIR_JOINT_CAP 9.0f
 #define RISE_WHEEL_CAP 1.16f
 #define ARM_CHANNEL 6     /* one-based SBUS two-position switch */
 #define DT 0.002f
@@ -161,7 +163,7 @@ typedef struct {
 #ifdef FIXED_R39
     float early_speed;
 #endif
-    unsigned drop_ticks, drops, extended, touched;
+    unsigned drop_ticks, drops, extended, touched, flight_ticks, stair_load, stair_budget;
     int deep_drop, diagonal, leading_leg;
     unsigned level_ticks, heading_ticks, diagonal_count, unloading;
     unsigned push_ticks, tuck_ticks;
@@ -257,7 +259,7 @@ typedef struct {
     float z_delta;
 #endif
 #ifdef FULL_DEMO
-    int moving, falling, rising;
+    int moving, falling, stair_flight, rising, rear_fold;
     unsigned gyro_only, shock_ticks;
     float speed, speed_lp, forward_acc;
 #endif

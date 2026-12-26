@@ -88,7 +88,9 @@
 /* ---- Left / right turn -------------------------------------------------- */
 /* Full steering at 150 mm. Lateral acceleration and leg travel
  * impose additional limits at speed and at the ends of travel. */
-#define MOTION_TURN_MAX             1.35f
+#define MOTION_TURN_MAX             5.00f
+#define MOTION_TURN_ROLLING         1.35f
+#define MOTION_SPIN_FADE            0.50f
 #define MOTION_TURN_BASE            1.05f  /* R19 steering at speed */
 #define MOTION_TURN_FADE_SPEED      1.50f  /* m/s, end of low speed boost */
 #define MOTION_TURN_MIN             0.66f

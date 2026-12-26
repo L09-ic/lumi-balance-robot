@@ -1,0 +1,31 @@
+CH2=1811 turn=+1 drag=0 hold=9.6s v=3.002 yaw=0.659 low=7.5ms roll_err=0.047 pitch_err=0.519
+CH2=1811 turn=-1 drag=0 hold=9.6s v=3.002 yaw=0.659 low=1.5ms roll_err=0.051 pitch_err=0.521
+CH2=1650 turn=+1 drag=0 hold=5s v=2.388 yaw=0.676 low=0.0ms roll_err=0.047 pitch_err=0.523
+CH2=1650 turn=-1 drag=0 hold=5s v=2.389 yaw=0.676 low=0.0ms roll_err=0.055 pitch_err=0.521
+CH2=1450 turn=+1 drag=0 hold=5s v=1.587 yaw=0.794 low=6.0ms roll_err=0.040 pitch_err=0.515
+CH2=1450 turn=-1 drag=0 hold=5s v=1.587 yaw=0.794 low=2.5ms roll_err=0.046 pitch_err=0.517
+CH2=1255 turn=+1 drag=0 hold=5s v=0.799 yaw=1.065 low=0.0ms roll_err=0.016 pitch_err=0.188
+CH2=1255 turn=-1 drag=0 hold=5s v=0.798 yaw=1.065 low=0.0ms roll_err=0.015 pitch_err=0.188
+CH2=992 turn=+1 drag=0 hold=5s v=0.001 yaw=4.897 low=530.0ms roll_err=0.037 pitch_err=0.059
+FAIL (992, 1, False) CH2=992 turn=+1 drag=0 hold=5s
+CH2=992 turn=-1 drag=0 hold=5s v=-0.001 yaw=4.896 low=527.0ms roll_err=0.040 pitch_err=0.062
+FAIL (992, -1, False) CH2=992 turn=-1 drag=0 hold=5s
+CH2=1811 turn=+1 drag=1 hold=9.6s v=3.001 yaw=0.658 low=0.0ms roll_err=0.060 pitch_err=0.491
+CH2=1811 turn=-1 drag=1 hold=9.6s v=3.000 yaw=0.658 low=0.0ms roll_err=0.055 pitch_err=0.490
+CH2=1150 turn=+0 drag=0 hold=5s brake=0.276m rollback=2.6mm pitch_err=0.196
+CH2=1150 turn=+0 drag=1 hold=5s brake=0.327m rollback=3.8mm pitch_err=0.169
+CH2=1255 turn=+0 drag=0 hold=5s brake=0.777m rollback=2.7mm pitch_err=0.206
+CH2=1255 turn=+0 drag=1 hold=5s brake=0.835m rollback=7.5mm pitch_err=0.214
+CH2=1450 turn=+0 drag=0 hold=5s brake=1.708m rollback=3.3mm pitch_err=0.545
+CH2=1450 turn=+0 drag=1 hold=5s brake=1.741m rollback=12.7mm pitch_err=0.493
+CH2=1811 turn=+0 drag=0 hold=9.6s brake=3.961m rollback=2.9mm pitch_err=0.537
+CH2=1811 turn=+0 drag=1 hold=9.6s brake=3.955m rollback=8.9mm pitch_err=0.505
+CH2=172 turn=+0 drag=0 hold=9.6s brake=3.965m rollback=3.1mm pitch_err=0.539
+CH2=172 turn=+0 drag=1 hold=9.6s brake=3.950m rollback=8.1mm pitch_err=0.477
+CH2=1450 turn=+0 drag=1 hold=30s brake=1.525m rollback=12.4mm pitch_err=0.498
+CH2=1811 turn=+0 drag=1 hold=30s brake=3.851m rollback=8.8mm pitch_err=0.501
+Traceback (most recent call last):
+  File "C:\Users\Logic\Desktop\轮腿机器人调试\04-工具\stand_test\verify_full_corners.py", line 77, in <module>
+    assert not failed, failed
+           ^^^^^^^^^^
+AssertionError: [(992, 1, False), (992, -1, False)]

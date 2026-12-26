@@ -215,14 +215,17 @@ int main(void)
               "height-dependent drive %d %g",n,rate);
     }
 
-    /* Full left/right turn at rest: raw low is positive, raw high negative. */
+    /* Full left/right turn at rest: allow the longer 5 rad/s ramp. */
+#ifndef MOTION_TURN_ROLLING
+#define MOTION_TURN_ROLLING MOTION_TURN_MAX
+#endif
     frame(&f, mid, lo, mid);
     motion_init(&m);
-    steps(&m, &f, 1, 1, 1000);
+    steps(&m, &f, 1, 1, 1800);
     CHECK(fabsf(m.cmd.turn - MOTION_TURN_MAX) < 1e-5f, "full left turn %g", m.cmd.turn);
     frame(&f, mid, hi, mid);
     motion_init(&m);
-    steps(&m, &f, 1, 1, 1000);
+    steps(&m, &f, 1, 1, 1800);
     CHECK(fabsf(m.cmd.turn + MOTION_TURN_MAX) < 1e-5f, "full right turn %g", m.cmd.turn);
 
     /* Turn authority is speed-dependent: at 3.0 m/s it drops to 0.66 rad/s. */
@@ -304,7 +307,7 @@ int main(void)
         motion_init(&m);
         steps(&m, &f, 1, 1, 4500);
         CHECK(fabsf(m.cmd.speed - 1.0f) < 0.01f, "mid-speed target %g", m.cmd.speed);
-        CHECK(fabsf(m.cmd.turn - (MOTION_TURN_BASE - MOTION_TURN_DERATE + (MOTION_TURN_MAX-MOTION_TURN_BASE)/3.f)) < 0.02f,
+        CHECK(fabsf(m.cmd.turn - (MOTION_TURN_BASE - MOTION_TURN_DERATE + (MOTION_TURN_ROLLING-MOTION_TURN_BASE)/3.f)) < 0.02f,
               "turn cap at 1 m/s %g", m.cmd.turn);
     }
 
@@ -381,7 +384,7 @@ int main(void)
     motion_init(&m);
     steps(&m, &f, 1, 1, 4500);
     CHECK(fabsf(m.cmd.speed - 1.2f) < 1e-5f, "fwd endpoint at upper height");
-    CHECK(fabsf(m.cmd.turn + (MOTION_TURN_BASE-1.2f*MOTION_TURN_DERATE+.2f*(MOTION_TURN_MAX-MOTION_TURN_BASE))*0.65f) < 1e-5f, "raw max -> -turn cap at speed");
+    CHECK(fabsf(m.cmd.turn + (MOTION_TURN_BASE-1.2f*MOTION_TURN_DERATE+.2f*(MOTION_TURN_ROLLING-MOTION_TURN_BASE))*0.65f) < 1e-5f, "raw max -> -turn cap at speed");
     CHECK(fabsf(m.cmd.leg - MOTION_LEG_MAX_MOVING) < 1e-6f, "raw max -> leg max");
 
     if (failures == 0)

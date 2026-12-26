@@ -1,0 +1,156 @@
+workdir: C:\Users\Logic\Desktop\轮腿机器人调试\99-临时文件\full_state_20261227_004609
+built FULL (150 tolerant/strict, legacy120 tolerant/strict) and R30 host libraries in 4.5s
+TEST motion_mapping_unit
+  mapping: CH2 high=+3/low=-3 m/s, turn 5.00->0.66 rad/s, CH3 incremental 105..200 mm (centre 150, rate 70 mm/s); ramps, hold, moving floor and interlock OK
+PASS motion_mapping_unit (0.18s)
+TEST ramp_and_limits
+  HOLD entry: 10-step (20 ms) ramp 0.1..1.0, 6 channels within 2.0/0.70/0.56 caps
+PASS ramp_and_limits (0.00s)
+TEST boot_inert_and_cycle
+  boot-high inert, READY/ENABLING/HOLD, CH6 stop/disable/rearm and lamp colours OK
+PASS boot_inert_and_cycle (0.00s)
+TEST emergency_stop
+  '!' STOP latched through CH6 low/high; six drives disabled
+PASS emergency_stop (0.00s)
+TEST uart_noise
+  USART ORE/FE/NE noise does not trigger STOP
+PASS uart_noise (0.00s)
+TEST sbus_losses
+  SBUS stale80ms: TRIPPED SBUS, off 63, no auto-arm on high, low re-arms
+  SBUS failsafe: TRIPPED SBUS, off 63, no auto-arm on high, low re-arms
+  SBUS offline: TRIPPED SBUS, off 63, no auto-arm on high, low re-arms
+  SBUS lostflag: TRIPPED SBUS, off 63, no auto-arm on high, low re-arms
+  CH6 middle in HOLD: TRIPPED SBUS; low required
+  SBUS stale in READY: MONITOR NO_RC, no enable
+  SBUS loss during ENABLING: no auto-arm after link high
+PASS sbus_losses (0.01s)
+TEST imu_drive_can_faults_strict
+  strict: IMU failure -> TRIPPED IMU, off 63, low recovers
+  strict: LA feedback lost -> DRIVE -> OFF_MISSING latched (off=62, 10 tries)
+  strict: RW feedback lost -> DRIVE, off 63, low recovers
+  strict: hip 84.5 deg -> LIMIT_LEGS, off 63, low recovers
+  strict: hip 26 deg -> LIMIT_LEGS, off 63, low recovers
+  strict: CAN bus-off -> CAN -> OFF_MISSING latched (off=00, 10 tries)
+  strict: active CAN RF0L/EP/TXBRP -> CAN; RF0L recovers, EP/TXBRP latch OFF_MISSING
+PASS imu_drive_can_faults_strict (0.02s)
+TEST passive_can_tolerance
+  passive bus-off/EP/TXBRP/RF0L/EP-fresh: MONITOR CHECK_DRIVES, then READY/HOLD
+PASS passive_can_tolerance (0.01s)
+TEST ack_paths
+  enable ACK missing -> NO_ACK -> off 63 -> auto retry while high -> HOLD
+  late ACK (10 ms) accepted inside the 30 ms ENABLING window
+  ENABLING timeout with RW off ACK missing -> OFF_MISSING latched (off=31)
+  CH6 stop with RW off ACK missing -> OFF_MISSING latched (off=31)
+  RW off ACK missing twice -> third attempt confirms off, re-armed to READY
+  CH6 low during ENABLING disables all six, a fresh low re-arms
+PASS ack_paths (0.01s)
+TEST start_reject
+  TILT_LIMIT first-frame refusal, LAST_REJECT telemetry, auto-retry while high
+  wheel speed > 12 rad/s first frame -> SUPPORT_LIMIT, restored pose re-arms
+  folded stance -> SUPPORT_LIMIT; normal stance re-arms without CH6 low
+  hanging stance -> SUPPORT_LIMIT, never enables
+PASS start_reject (0.01s)
+TEST tick_late_strict
+  strict: three equal HAL ticks -> TICK, off 63, low clears
+  strict: DWT gap > 1.5 period -> LATE, off 63, low clears
+  strict: HAL tick advancing 2 ms inside step() -> LATE, off 63, low clears
+PASS tick_late_strict (0.01s)
+TEST motor_tx_failures_strict
+  strict: enable TX failure -> ENABLE_TX, retries while high, never HOLD
+  strict: torque TX failure -> TX, off 63, low recovers
+PASS motor_tx_failures_strict (0.00s)
+TEST left_right_still_strict
+  strict: LW_STILL: one-sided stall guard trips after 60 cycles
+  strict: RW_STILL: one-sided stall guard trips after 60 cycles
+PASS left_right_still_strict (0.00s)
+TEST hold_tolerance_legs
+  hip window: 83 deg accepted; 84.5/26 deg tolerated 18 ticks with torque held; resumes in-window; telemetry tol/tolwhy; CH6 low still stops
+PASS hold_tolerance_legs (0.00s)
+TEST leg_length_window
+  tolerant: 160/209/105/99 mm accepted (no tol); 211/97 mm tolerated LEGS with torque held
+  strict: 209/99 mm accepted; 211/97 mm -> TRIPPED LIMIT_LEGS
+  ENABLING starting check with cmd=NULL: bal.leg_cmd=150 mm
+  balance_step fallback: 0/-0.1/0.201/NaN -> 150 mm (identical output); explicit 120 differs by 1.042 N*m
+PASS leg_length_window (0.01s)
+TEST hold_tolerance_faults
+  IMU: HOLD held 20 ticks, tol=20 tolwhy=IMU, resume in 1 tick(s), telemetry OK
+  CAN-4: HOLD held 20 ticks, tol=20 tolwhy=CAN, resume in 1 tick(s), telemetry OK
+  CAN-33: HOLD held 20 ticks, tol=20 tolwhy=CAN, resume in 1 tick(s), telemetry OK
+  CAN-35: HOLD held 20 ticks, tol=20 tolwhy=CAN, resume in 1 tick(s), telemetry OK
+  CAN-36: HOLD held 20 ticks, tol=20 tolwhy=CAN, resume in 1 tick(s), telemetry OK
+  CAN-38: HOLD held 20 ticks, tol=20 tolwhy=CAN, resume in 1 tick(s), telemetry OK
+  TX: HOLD held 20 ticks, tol=20 tolwhy=TX, resume in 1 tick(s), telemetry OK
+  DRIVE-LA: HOLD held 20 ticks, tol=21 tolwhy=DRIVE, resume in 1 tick(s), telemetry OK
+  DRIVE-RW: HOLD held 20 ticks, tol=21 tolwhy=DRIVE, resume in 1 tick(s), telemetry OK
+  DRIVE-RW-silent: HOLD held 20 ticks, tol=21 tolwhy=DRIVE, resume in 1 tick(s), telemetry OK
+  TICK: HOLD kept, tol=3 tolwhy=TICK, resume in 1 tick(s); CH6 low stops
+  LATE-cycle: HOLD kept for 5 fault ticks, tol=5 tolwhy=LATE, resume in 1 tick(s)
+  LATE-step: HOLD kept for 5 fault ticks, tol=5 tolwhy=LATE, resume in 1 tick(s)
+  LW_STILL: no trip; tol=41 tolwhy=LW_STILL; commands continued; CH6 low stops
+  RW_STILL: no trip; tol=41 tolwhy=RW_STILL; commands continued; CH6 low stops
+PASS hold_tolerance_faults (0.04s)
+TEST tolerant_stop_paths
+  CH6 low after 5 tolerated IMU ticks: STILL TRIPPED CH6 + off 63
+  CH6 low + missing RW off ACK after tolerated fault: STILL OFF_MISSING latch, TRIPPED tol telemetry
+  SBUS stale after tolerated IMU ticks: STILL TRIPPED SBUS
+  '!' after tolerated IMU ticks: STILL STOP + latched
+  READY + TICK: still TRIPPED TICK
+  ENABLING + IMU: immediate TRIPPED IMU; fault cleared + CH6 high soft-retries to HOLD
+  ENABLING + CAN bus-off: still TRIPPED CAN -> OFF_MISSING latch
+  ENABLING + START_WHEEL_V: still TRIPPED; cleared + CH6 high retries to HOLD
+  LATE in READY / ENABLING: still TRIPPED LATE
+PASS tolerant_stop_paths (0.02s)
+TEST tolerant_divergence
+  case        R30                strict FULL        tolerant FULL
+  IMU         TRIPPED IMU         TRIPPED IMU         HOLD tol=20 tolwhy=IMU
+  DRIVE-LA    TRIPPED DRIVE       TRIPPED DRIVE       HOLD tol=17 tolwhy=DRIVE
+  DRIVE-RW    TRIPPED DRIVE       TRIPPED DRIVE       HOLD tol=17 tolwhy=DRIVE
+  CAN-busoff  TRIPPED CAN         TRIPPED CAN         HOLD tol=20 tolwhy=CAN
+  CAN-RF0L    TRIPPED CAN         TRIPPED CAN         HOLD tol=20 tolwhy=CAN
+  LEGS-84.5   TRIPPED LIMIT_LEGS  TRIPPED LIMIT_LEGS  HOLD tol=20 tolwhy=LEGS
+  LEGS-26     TRIPPED LIMIT_LEGS  TRIPPED LIMIT_LEGS  HOLD tol=20 tolwhy=LEGS
+  TX          (FULL only)       TRIPPED TX          HOLD tol=6 tolwhy=TX
+  TICK        (FULL only)       TRIPPED TICK        HOLD tol=6 tolwhy=TICK
+  LATE-cycle  (FULL only)       TRIPPED LATE        HOLD tol=6 tolwhy=LATE
+  LATE-step   (FULL only)       TRIPPED LATE        HOLD tol=6 tolwhy=LATE
+PASS tolerant_divergence (0.05s)
+TEST impact_guards
+PASS impact_guards (0.01s)
+TEST drop_guards
+PASS drop_guards (0.00s)
+TEST diagonal_guards
+PASS diagonal_guards (0.01s)
+TEST idle_yaw
+PASS idle_yaw (0.00s)
+TEST motion_forward_integration
+  CH2=1811 forward: iref=1.626 m, 150 R30 + 30 T30 lines, telemetry/CSV/tol fields OK
+PASS motion_forward_integration (0.02s)
+TEST motion_reverse_turn_leg
+PASS motion_reverse_turn_leg (0.05s)
+TEST motion_not_hold_and_limits
+  raw 0 / 2047 clamp to -3.00/+3.00 m/s, +5.00/-5.00 rad/s, 150 mm
+  leg-only raw 0 / 2047 (322/679 ticks) clamp to 105 / 200 mm at rest
+PASS motion_not_hold_and_limits (0.17s)
+TEST motion_loss_zero
+  HOLD hip 84.5 deg while moving: stays HOLD, torque held for 2 ticks (tol=2), resumes after re-entering window
+PASS motion_loss_zero (0.03s)
+TEST motion_mode_isolation
+  x[2] probe: motion(blend=1) == standstill(blend=0) within 0 N*m; standstill(blend=1) is 2.30x; motion trim=0.05 -> 0; path=+/-0.5 -> clip 0.36 (x36)
+  fixed_load R5: motion load=0.04725 comp=0.04489 -> wheel out +0.04489 (== comp, applied); driving observer updates (0.04489); never-moved also adds it
+  fixed_assist R5: motion/speed_cmd/standstill all identical -> out 0.3420/0.3320 (was 0.2/0.2), request=0.200, assist=0.130, slow=0.0375, rolling=0.0920
+PASS motion_mode_isolation (0.02s)
+TEST replay_baseline
+  legacy120 FULL zero-stick 5000-tick R30 baseline: torque diff=0 N*m, all 300 replay lines identical
+  legacy120 FULL zero-stick 1500-tick R30 baseline with stock GR (err=45): torque diff=0 N*m
+  default 150 mm FULL vs R30 at 150 mm stance: expected difference 1.045 N*m (R30 fixed 120 mm target, not R30-comparable)
+PASS replay_baseline (0.05s)
+TEST r30_state_matrix
+  61 R30-comparable scenarios (1 FULL-only excluded), strict FULL vs R30, 26068 ticks, worst torque diff 0 N*m
+PASS r30_state_matrix (0.41s)
+TEST tolerant_normal_vs_r30
+  47 non-HOLD-fault scenarios, tolerant FULL vs R30, 18030 ticks, worst torque diff 0 N*m
+PASS tolerant_normal_vs_r30 (0.29s)
+
+==== 30 passed, 0 failed of 30 ====
+PASS list: motion_mapping_unit, ramp_and_limits, boot_inert_and_cycle, emergency_stop, uart_noise, sbus_losses, imu_drive_can_faults_strict, passive_can_tolerance, ack_paths, start_reject, tick_late_strict, motor_tx_failures_strict, left_right_still_strict, hold_tolerance_legs, leg_length_window, hold_tolerance_faults, tolerant_stop_paths, tolerant_divergence, impact_guards, drop_guards, diagonal_guards, idle_yaw, motion_forward_integration, motion_reverse_turn_leg, motion_not_hold_and_limits, motion_loss_zero, motion_mode_isolation, replay_baseline, r30_state_matrix, tolerant_normal_vs_r30
+scratch removed (use --keep to retain build/run files)

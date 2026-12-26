@@ -103,6 +103,7 @@ def run(task):
         finally:ctx.unload()
 
 def check_interlocks(dll,r26=False):
+    r27='rise.waiting' in (host.FULL_USER/'self_right.h').read_text()
     from contextlib import contextmanager
     @contextmanager
     def rig():
@@ -189,6 +190,12 @@ def check_interlocks(dll,r26=False):
                         # or leave the wheels spinning after apparent lift.
                         b.tick(150,host.HIGH)
                         b.s=host.stance(155 if r26 else 130)
+                        if r27:
+                            # Fixture follows the alignment target then jams at launch.
+                            b.s=host.Sample(*plant_sample(init(p,s,.166,settle=0)))
+                            b.lib.seed_imu.argtypes=[host.F]*2
+                            b.lib.seed_imu(b.s[12],0.)
+                            b.lib.inject_acc(-m.sin(b.s[12]),0.,m.cos(b.s[12]))
                         if name=='stall':
                             b.tick(300,host.HIGH)
                             assert b.status()=='RISE_STALL',b.status()

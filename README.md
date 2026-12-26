@@ -1,34 +1,37 @@
-# 轮腿机器人调试工作区
+# Lumi · 轮腿机器人调试工作区
 
-达妙（DM）**双轮腿平衡机器人**的整车开发工作区。主控 `DM-MC-Board02`（STM32H723VGT6），
+**Lumi** 是达妙（DM）**双轮腿平衡机器人**的整车开发工作区。主控 `DM-MC-Board02`（STM32H723VGT6），
 4 个 DM-J4310M-2EC 关节 + 2 个 DM-S3519-1EC 轮毂，经典 CAN @ 1 Mbps，6S 锂电。
+GitHub 仓库：<https://github.com/L09-ic/lumi-balance-robot>
 
-这个工作区里放了三类东西，已经分好类：
+这个工作区里放了几类东西，已经分好类：
 
 | 目录 | 装什么 | 什么时候看 |
 |---|---|---|
 | `01-参考项目/` | 达妙开源轮足 `wheel-legged-master`：固件、仿真、结构、BOM | 找算法、找结构件、对照实现 |
-| `02-硬件资料/` | 主控板 + 9 个型号电机的说明书、图纸、3D、官方例程 | 查引脚、协议、尺寸、接线 |
-| `03-固件工程/` | CAN 测试 / 灯带电量 / SBUS 遥控 / 原地站立 | 改代码、编译、烧写 |
-| `04-工具/` | 编译 / 烧写 / 清理 / PDF 索引脚本 | 日常操作 |
-| `docs/` | 索引、速查表、进度、整理记录 | 找东西、交接 |
+| `02-硬件资料/` | 主控板 + 9 个型号电机 + TinyF 激光测距模组：说明书、图纸、3D、官方例程 | 查引脚、协议、尺寸、接线 |
+| `03-固件工程/` | CAN 测试 / 灯带电量 / SBUS / 原地站立 / 定腿长平衡 / 全功能 demo / 架空读回 / VMC / 轮毂台架 | 改代码、编译、烧写 |
+| `04-工具/` | 编译 / 烧写 / 清理 / PDF 索引脚本，以及仿真、离线验证工具 | 日常操作、离线验证 |
+| `docs/` | 索引、速查表、进度、仿真与验证报告、实机记录 | 找东西、交接 |
 | `99-临时文件/` | 一次性截图和草稿 | 可随时清空 |
 
 ---
 
 ## 1. 现在做到哪一步了
 
+> 2026-12-27 更新。
+
 | 阶段 | 内容 | 状态 |
 |---|---|---|
-| 硬件资料收集 | 主控板 + 电机 + 开源参考项目 | ✅ 已完成 |
+| 硬件资料收集 | 主控板 + 电机 + TinyF 传感器 + 开源参考项目 | ✅ 已完成 |
 | CAN 接线与使能验证 | `03-固件工程/CAN_Motor_Test` | 已验证 6 个电机使能 |
 | 电源 / 灯带 / 电量显示 | `03-固件工程/battery-ws2812-demo` | 已实机跑过，5V 反接已解决 |
 | SBUS 十通道遥控 | `03-固件工程/SBUS_RC_Test` | 已实机验证 |
-| 原地站立 | [Stand_Balance](03-固件工程/Stand_Balance/README.md) | 已编译和离线验证，未上车 |
-| 定腿长平衡 R30 | [Fixed_Balance](03-固件工程/Fixed_Balance/README.md) | 已编译、离线回归通过；用户反馈 R30 已基本平衡，作为全功能 demo 基线 |
-| **全功能 demo（R30 + 3 m/s 前后/转向/腿长 + ToF 避障提示 + 灯带/电池/SBUS/蜂鸣器 + FreeRTOS）** | [Full_Function_Demo](03-固件工程/Full_Function_Demo/README.md) | **R11**：R5 运动基线 + **TinyF 前后分区提示（前 5/后 5）**——UART7(PE7)=前、USART10(PE2)=后（115200 8N1，实测置信度 100/3 位、约 94 fps）；两条 30 颗侧灯带各分**前 5 + 后 5**（中间 20 颗状态色）：前传感器只亮前 5 颗、后传感器只亮后 5 颗并蜂鸣；1 m→10 cm 绿→红，≤10 cm 纯红+蜂鸣；除 TRIPPED/LED_STOP 外全状态提示；**R11 灯光 EMA + 8 阶颜色量化 + 25 Hz 限速/2 帧连发，减少闪烁**；`[TOF]` 看 `conf=100`、`frames≈94/s`；编译 0/0、主机 26/26、`verify_tof` 通过；**R11 未实机** |
+| 定腿长平衡 | [Fixed_Balance](03-固件工程/Fixed_Balance/README.md) | R30 用户反馈已基本平衡，作为全功能 demo 基线；R31–R42 持续改进低速起转与偏航，**R42 已烧录** |
+| **全功能 demo** | [Full_Function_Demo](03-固件工程/Full_Function_Demo/README.md) | **R27**（2026-12-27，最新，**未烧录**）：基于已实测的 R26；在 R5 运动基线（常驻 150 mm、CH3 增量式高度）上加入 ToF 避障提示、灯带/电池/SBUS/蜂鸣器/FreeRTOS，以及**倒地失能 + CH6 起身准备、连续下阶、原地 5 rad/s 偏航**；R27 已离线编译并完成多组仿真验证（部分判据未通过，详见 [全功能 R27 验证](docs/全功能R27验证.md)），实机待验证 |
 
-细节和遗留问题见 [`docs/项目现状与待办.md`](docs/项目现状与待办.md)。
+细节和遗留问题见 [`docs/项目现状与待办.md`](docs/项目现状与待办.md)；全功能 demo 各轮改动、操作流程和实机反馈集中在
+[`03-固件工程/Full_Function_Demo/README.md`](03-固件工程/Full_Function_Demo/README.md)。
 
 ---
 
@@ -45,10 +48,13 @@
 .\04-工具\build.ps1 bat -Rebuild # battery-ws2812-demo，全量重编
 .\04-工具\build.ps1 sbus         # SBUS_RC_Test（遥控器通道测试）
 .\04-工具\build.ps1 stand        # Stand_Balance（原地站立）
-.\04-工具\build.ps1 fixed        # Fixed_Balance（120 mm 定腿长快速起控）
+.\04-工具\build.ps1 fixed        # Fixed_Balance（定腿长平衡）
 .\04-工具\build.ps1 full         # Full_Function_Demo（全功能 demo，FreeRTOS）
 .\04-工具\build.ps1              # 不带参数：列出所有工程
 ```
+
+`Fixed_Balance` 的独立版本快照用 `.\04-工具\build_fixed_release.ps1 -Revision 42` 这类命令重建；
+`Full_Function_Demo` 的最新操作流程、通道和串口遥测先看它的 [README](03-固件工程/Full_Function_Demo/README.md)。
 
 编译前请**关掉 Keil 图形界面**，否则文件被锁会报 `Permission denied`。
 也可以照常在 Keil 里打开 `.uvprojx` 点击 Build，两条路都行。
@@ -68,7 +74,7 @@
 
 ```powershell
 .\04-工具\clean_build.ps1 -DryRun   # 只统计
-.\04-工具\clean_build.ps1           # 真正删除（约 300 MB）
+.\04-工具\clean_build.ps1           # 真正删除（当前约 2 GB）
 ```
 
 只删 `.o/.crf/.d/.dep/.lnp/.lst`，源码和 `.hex/.axf/.map` 不动。
@@ -83,10 +89,14 @@ USART1：**PA9 = TX，PA10 = RX，115200 8N1**。USB-TTL 的 RX 接 PA9，GND �
 ## 3. 资料怎么找
 
 - **想知道某份资料在哪** → [`docs/资料索引.md`](docs/资料索引.md)，按目录逐项列了内容和使用场景。
-- **想查引脚 / CAN ID / 电压 / 电机参数** → [`docs/硬件速查.md`](docs/硬件速查.md)。
-- **想搜说明书里的原文** → 直接搜 `docs/全文索引/`。43 份 PDF 里的 36 份已经抽成纯文本，
-  包含全部电机使用说明书、STM32H723 数据手册、板卡说明书和原理图，比开 PDF 快得多。
+- **想查引脚 / CAN ID / 电压 / 电机参数 / TinyF 接线** → [`docs/硬件速查.md`](docs/硬件速查.md)。
+- **想搜说明书里的原文** → 直接搜 `docs/全文索引/`。`02-硬件资料/` 现有 62 份 PDF，
+  索引里已收录 43 份（其中 36 份抽到了可检索文字，含全部电机使用说明书、STM32H723 数据手册、
+  板卡说明书和原理图），比翻 PDF 快得多；新增 PDF 后运行
+  `python 04-工具/pdf_index.py` 重建索引。
   索引清单在 [`docs/全文索引/清单.md`](docs/全文索引/清单.md)。
+- **TinyF 激光测距模组**（R6–R10 前后 ToF 用）→ [`02-硬件资料/传感器/TinyF激光测距模组/README.md`](02-硬件资料/传感器/TinyF激光测距模组/README.md)
+  与 [`docs/硬件速查.md`](docs/硬件速查.md)。
 
 举例：想知道 S3519 的使能帧怎么发，直接搜
 
@@ -106,7 +116,9 @@ Select-String -Path docs/全文索引/*S3519*说明书*.txt -Pattern '使能'
 3. **正负极不能接反**。6S 满电 25.2 V，接反直接烧板。三个 XT30 里**黄色的是电源输入**，
    两个黑色的是 24V 可控输出，电池千万不要接到黑色口。
 
-更多安全注意见各工程 README 和 [`docs/硬件速查.md`](docs/硬件速查.md)。
+全功能 demo 的倒地起身、连续下阶等动作会带动轮子移动，首次实机测试请在有防倒保护的宽敞平地按
+[`docs/全功能R27验证.md`](docs/全功能R27验证.md) 的顺序验证。更多安全注意见各工程 README 和
+[`docs/硬件速查.md`](docs/硬件速查.md)。
 
 ---
 
@@ -133,7 +145,7 @@ Select-String -Path docs/全文索引/*S3519*说明书*.txt -Pattern '使能'
 **换之前建议处理三件事**：
 
 1. **Git 已经装好、仓库已经初始化**。根目录就是一个 Git 仓库：代码、文档、硬件手册 PDF 已进库
-   （工作区约 466 MB，Git 打包后约 149 MB），3D 模型、视频、`01-参考项目/` 被 `.gitignore` 排除。
+   （工作区已跟踪文件约 644 MB，Git 对象约 220 MB），3D 模型、视频、`01-参考项目/` 被 `.gitignore` 排除。
    日常命令、GitHub / Gitee 首次推送和大文件备份见 [`docs/版本管理与备份.md`](docs/版本管理与备份.md)。
 2. **确认工具路径**。`04-工具/build.ps1` 会自动找 Keil（注册表 + `E:\app\keil5` 等常见路径）；
    `flash.ps1` 找的是 STM32CubeProgrammer 默认安装路径。换机器要改这两个脚本顶部的候选路径。
@@ -148,8 +160,9 @@ Select-String -Path docs/全文索引/*S3519*说明书*.txt -Pattern '使能'
 
 ## 6. 版本管理与备份
 
+- 远程仓库：[`L09-ic/lumi-balance-robot`](https://github.com/L09-ic/lumi-balance-robot)（GitHub）。
 - 仓库范围、日常 `git` 命令、GitHub / Gitee 首次推送步骤：见 [`docs/版本管理与备份.md`](docs/版本管理与备份.md)。
 - 查哪些文件没进库：`.\04-工具\backup_ignored.ps1`。
-- 大文件（3D 模型、视频、参考项目）放网盘；GitHub 单文件 **100 MB**、Gitee 免费版**单仓库 500 MB、单文件 50 MB**。
+- 大文件（3D 模型、视频、参考项目、编译产物）放网盘或保留本地；GitHub 单文件 **100 MB**、Gitee 免费版**单仓库 500 MB、单文件 50 MB**。
 - 一键推送：GitHub 用 `.\04-工具\push_github.ps1 <用户名>`，Gitee 用
   `.\04-工具\push_gitee.ps1 <用户名> -RemoteName gitee`。

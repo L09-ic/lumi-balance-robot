@@ -419,7 +419,7 @@ static void stop(const char *why, uint32_t now)
         last_stop.why[i]=0;
         last_stop.at=now;
         last_stop.s=sample;
-        last_stop.ticks=rise.ticks;
+        last_stop.ticks=rise.ticks+rise.waiting;
         last_stop.contact=rise.contact_ticks;
     }
     soft_trip=(state==ENABLING)&&!rise.active&&!kill&&arm_switch==RC_HIGH;
@@ -692,7 +692,7 @@ static void aux_telemetry(uint32_t now)
     if (!hot && last_stop.why[0]) {
         const Sample *s=&last_stop.s;
         snprintf(buf,sizeof(buf),
-            "[R26_LAST] ms=%lu why=%s rise_ms=%u contact_ms=%u P10=%d R10=%d wy100=%d "
+            "[R27_LAST] ms=%lu why=%s rise_ms=%u contact_ms=%u P10=%d R10=%d wy100=%d "
             "q10=%d,%d,%d,%d w100=%d,%d off=%u\r\n",
             (unsigned long)last_stop.at,last_stop.why,2U*last_stop.ticks,2U*last_stop.contact,
             (int)(s->imu.pitch*(10.f/DEG)),(int)(s->imu.roll*(10.f/DEG)),(int)(100.f*s->imu.wy),
@@ -702,7 +702,7 @@ static void aux_telemetry(uint32_t now)
         log_write(buf);
     }
     snprintf(buf,sizeof(buf),
-        "[R26] ms=%lu rc=%d ch2=%u ch4=%u v=%d w=%d x=%d ref=%d trim=%d comp=%d "
+        "[R27] ms=%lu rc=%d ch2=%u ch4=%u v=%d w=%d x=%d ref=%d trim=%d comp=%d "
         "active=%d anchor=%d park=%u catch=%u imu=%u tol=%u why=%s "
         "req=%d,%d,%d,%d,%d,%d tqraw=%u,%u,%u,%u,%u,%u age=%lu,%lu,%lu,%lu,%lu,%lu\r\n",
         (unsigned long)now,rc_ok,(unsigned)(rc_ok?rc_frame.ch[1]:0),
@@ -823,8 +823,11 @@ static void step(uint32_t now)
     /* Previous solved wheel speed, filtered over 80 ms for dV/dt.
        Keep tracking the filter at rest so launch has no derivative kick. */
     imu_diag.rising=state==RISING;
+    imu_diag.rear_fold=state==RISING && rise.direction<0 &&
+                       rise.ticks>=210U && rise.ticks<=285U;
     imu_diag.moving=imu_diag.balancing && bal.motion_used;
     imu_diag.falling=bal.deep_drop && bal.drop_ticks>DROP_COOLDOWN;
+    imu_diag.stair_flight=imu_diag.falling && bal.flight_ticks && !bal.diagonal;
     imu_diag.speed=imu_diag.balancing ? bal.speed : 0.f;
     imu_diag.forward_acc=(imu_diag.speed-imu_diag.speed_lp)/0.080f;
     imu_diag.speed_lp+=DT*imu_diag.forward_acc;
@@ -1097,7 +1100,8 @@ static void step(uint32_t now)
 #endif
         /* A failed send can still have updated one side. */
         if (wheel_recovery(&bal) || drop_joint_boost(&bal)) recovery_sent=1;
-        if (!motor_command(torque,ramp,wheel_recovery(&bal),drop_joint_boost(&bal))) {
+        if (!motor_command(torque,ramp,wheel_recovery(&bal),
+                           bal.stair_load ? (MOTOR_STAIRS | (int)bal.stair_load) : drop_joint_boost(&bal))) {
             if (hold_relaxed()) { hold_tolerate("TX"); return; }
             stop("TX",now); return;
         }

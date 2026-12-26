@@ -76,7 +76,7 @@ int main(void)
     MX_FDCAN2_Init();
 
     SBUS_Start();
-    printf("\r\nFULL_FUNCTION_DEMO R26 | R41 balance + motion + ToF | FreeRTOS | CH6 arm | DMA %p\r\n",
+    printf("\r\nFULL_FUNCTION_DEMO R27 | R41 balance + motion + ToF | FreeRTOS | CH6 arm | DMA %p\r\n",
            SBUS_GetRxBuffer());
     printf("TOF: front=UART7/PE7 rear=USART10/PE2 115200 8N1; warning in all states except TRIPPED/STOP\r\n");
     if ((uint32_t)SBUS_GetRxBuffer() < 0x24000000U ||

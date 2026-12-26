@@ -69,7 +69,7 @@ static int solve(Leg *r, const Sample *s, int n, int support)
 /* Estimate both roller clearances on the local tire plane from the
    assembled roller centres (m). X forward, Y left, Z up. Allow negative
    clearance during a fall, but require a plausible rest pose to restart. */
-int support_pair(const Sample *s,float tolerance,int resting)
+int support_gaps(const Sample *s,float gaps[2])
 {
     float p=s->imu.pitch, roll=s->imu.roll;
     float sp,cp,cr,sr,front,offset;
@@ -85,9 +85,19 @@ int support_pair(const Sample *s,float tolerance,int resting)
         x=-leg.l*sinf(leg.angle);
         z=leg.l*cosf(leg.angle);
         gap=.058f-(front-x)*sp+cp*((z-.03956f)*cr+side*(offset-.1325f)*sr);
-        if (!(gap<=tolerance && (!resting || gap>=-tolerance))) return 0;
+        gaps[i]=gap;
     }
     return p>0.f ? 1 : -1;
+}
+
+int support_pair(const Sample *s,float tolerance,int resting)
+{
+    float gap[2];
+    int i,dir=support_gaps(s,gap);
+    if (!dir) return 0;
+    for (i=0;i<2;i++)
+        if (!(gap[i]<=tolerance && (!resting || gap[i]>=-tolerance))) return 0;
+    return dir;
 }
 
 static int check_pose(Balance *b, const Sample *s, Leg r[2], int starting, int check_wheels)
@@ -237,6 +247,31 @@ static void track_drop(Balance *b, const Leg r[2], const Attitude *a)
         b->deep_drop=0;
         ++b->drops;
     }
+    /* On successive edges a second flight can start before the first
+       landing timer expires. Extend only on measured unloading, never
+       on a speed command alone. Keep the original single-step onset. */
+    if (!b->diagonal && !b->flight_ticks) b->entry_speed=b->speed;
+    if (b->diagonal || b->drop_ticks<=DROP_COOLDOWN) b->flight_ticks=0;
+    if (b->flight_ticks) --b->flight_ticks;
+    if (!b->diagonal && b->drop_ticks>DROP_COOLDOWN && b->deep_drop &&
+        b->drop_ticks<DROP_TICKS-60U && b->vertical_g<.55f &&
+        b->motion_used && b->speed_cmd>1.0f && fabsf(b->turn_cmd)<.25f &&
+        ((b->touched && (r[0].dl>.12f || r[1].dl>.12f)) ||
+         (b->drop_ticks<DROP_TICKS-95U && !b->touched))) {
+        if (!b->flight_ticks) ++b->drops;
+        b->flight_ticks=105U;
+        b->drop_ticks=DROP_TICKS-60U;
+    }
+    /* Allow a brief eccentric arrest on a second flight. Each active
+       sample costs four quiet samples. The budget survives the flight. */
+    b->stair_load=0;
+    if (b->flight_ticks && landing_active(b) && !b->diagonal &&
+        b->stair_budget<=156U) {
+        for (i=0;i<2;i++)
+            if (r[i].dl<-.45f && r[i].l<.19f) b->stair_load|=1U<<i;
+    }
+    if (b->stair_load) b->stair_budget+=4U;
+    else if (b->stair_budget) --b->stair_budget;
     if (b->drop_ticks<=DROP_COOLDOWN) return;
     for (i=0;i<2;i++) {
         unsigned bit=1U<<i;
@@ -277,6 +312,11 @@ static float drop_force(const Balance *b, const Leg *r, int i, float roll)
         force=fmaxf(force,2200.f*(.113f-r->l)-52.f*r->dl);
         force=fminf(force,3000.f*(.195f-r->l)-53.f*r->dl);
         return fminf(100.f,fmaxf(-50.f,force));
+    }
+    if (b->flight_ticks && !b->diagonal) {
+        force=1100.f*(0.180f-r->l)-(r->dl<0.f ? 100.f : 48.f)*r->dl+(i?roll:-roll);
+        force=fminf(force,2200.f*(.191f-r->l)-54.f*r->dl);
+        return fminf(165.f,fmaxf(-45.f,force));
     }
     if (b->touched & bit)
         force=16.f+850.f*(b->leg_cmd-r->l)-85.f*r->dl+(i?roll:-roll);
@@ -634,6 +674,12 @@ int balance_step(Balance *b, const Sample *s, float out[N], int starting, const 
         x[3]*=.70f;
     }
 #endif
+#ifdef FULL_DEMO
+    /* During a pivot, accumulated travel rotates with the chassis.
+       Fade its pull and keep the velocity and attitude feedback. */
+    if (fabsf(b->turn_cmd)>MOTION_TURN_ROLLING && fabsf(b->speed_cmd)<.15f)
+        x[2]*=1.f-limit((fabsf(b->turn_cmd)-MOTION_TURN_ROLLING)/1.5f,1.f);
+#endif
     x[4]=-a->pitch; x[5]=-a->wy;
 #ifdef FULL_DEMO
     /* During a push let the axle catch the chassis before pulling back
@@ -771,6 +817,11 @@ int balance_step(Balance *b, const Sample *s, float out[N], int starting, const 
 #endif
         out[n+2]=u[0]-side*yaw;
 #ifdef FULL_DEMO
+        /* Correct free-running tire speed toward entry speed. */
+        if (b->flight_ticks && !b->diagonal && b->vertical_g<.55f && r[i].dl>-.4f) {
+            float err=b->entry_speed-.068f*(s->vel[n+2]+r[i].housing+a->wy);
+            out[n+2]=0.70f*out[n+2]+limit(0.45f*err,0.32f);
+        }
         if (edge_drive(b)) {
             /* Advance the trailing tire for 32 ms. Then match the two
                speeds before contact, damping the common leg swing. */
@@ -839,7 +890,8 @@ int balance_step(Balance *b, const Sample *s, float out[N], int starting, const 
     for (i=0;i<N;i++) {
         cap=(i%3==2)?WHEEL_CAP:JOINT_CAP;
 #ifdef FULL_DEMO
-        if (i%3!=2 && drop_joint_boost(b)) cap=LANDING_JOINT_CAP;
+        if (i%3!=2 && drop_joint_boost(b))
+            cap=(b->stair_load & (1U<<(i/3))) && out[i]*s->vel[i]<0.f ? STAIR_JOINT_CAP : LANDING_JOINT_CAP;
 #endif
         if (guard && !(fabsf(out[i])<20)) { why="TORQUE"; return 0; }
 #ifdef FULL_DEMO

@@ -273,10 +273,16 @@ void motion_update(MotionState *m, const sbus_frame_t *frame, int valid, int run
        request. Keep the faster of the ramp and feedback through braking.
        Above the fade speed both the gain and cap match R19. */
     speed_for_turn = fmaxf(fabsf(m->cmd.speed), fabsf(m->measured_speed));
-    boost = (MOTION_TURN_MAX-MOTION_TURN_BASE) *
+    boost = (MOTION_TURN_ROLLING-MOTION_TURN_BASE) *
             clampf(1.f-speed_for_turn/MOTION_TURN_FADE_SPEED, 0.f, 1.f);
-    target_turn *= MOTION_TURN_BASE+boost;
-    turn_cap = fmaxf(MOTION_TURN_MIN, MOTION_TURN_BASE-MOTION_TURN_DERATE*speed_for_turn)+boost;
+    {
+        /* Extra pivot authority only at low translation. Smooth at both
+           ends, with a cubic stick term for fine control near centre. */
+        float f=clampf(1.f-speed_for_turn/MOTION_SPIN_FADE,0.f,1.f);
+        float spin=(MOTION_TURN_MAX-MOTION_TURN_ROLLING)*f*f*(3.f-2.f*f);
+        target_turn *= MOTION_TURN_BASE+boost+spin*target_turn*target_turn;
+        turn_cap = fmaxf(MOTION_TURN_MIN, MOTION_TURN_BASE-MOTION_TURN_DERATE*speed_for_turn)+boost+spin;
+    }
     target_speed = clampf(target_speed, -MOTION_SPEED_MAX, MOTION_SPEED_MAX);
     if (speed_for_turn > 0.f)
         turn_cap = fminf(turn_cap, MOTION_LATERAL_MAX/speed_for_turn);
@@ -307,6 +313,10 @@ void motion_update(MotionState *m, const sbus_frame_t *frame, int valid, int run
         float rate = clampf(3.f*fabsf(target_turn-m->cmd.turn), .12f, MOTION_TURN_ACCEL);
         turn_rate += blend*(rate-turn_rate);
     }
+    /* Brake a fast pivot promptly on release or reversal. */
+    if (fabsf(m->cmd.turn)>MOTION_TURN_ROLLING &&
+        (m->cmd.turn*target_turn<=0.f || fabsf(target_turn)<fabsf(m->cmd.turn)-.4f))
+        turn_rate=6.f;
     m->cmd.turn = approach(m->cmd.turn, target_turn, turn_rate, dt);
     m->cmd.leg = approach(m->cmd.leg, target_leg, MOTION_LEG_RATE, dt);
     m->cmd.leg_rate = (m->cmd.leg - old_leg) / dt;

@@ -12,10 +12,10 @@ static inline ImuFault attitude_accel_check(float g2,float az,float pitch,float 
                    (az<0.2f ? IMU_AXIS : IMU_OK);
 #ifdef FULL_DEMO
     /* Rapid hip motion briefly invalidates specific force. Integrate fresh
-       gyro samples across at most 40 ms of invalid force, or 110 ms near
+       gyro samples across at most 40 ms of invalid force, 70 ms on the rear fold, or 110 ms near
        upright. SPI, stale samples and IDs still fail. */
     if (imu_diag.rising && fault!=IMU_OK) {
-        if (imu_diag.gyro_only>=(fabsf(pitch)<.35f?55U:20U) || !(fabsf(pitch)<1.20f && fabsf(roll)<.25f))
+        if (imu_diag.gyro_only>=(fabsf(pitch)<.35f?55U:imu_diag.rear_fold?35U:20U) || !(fabsf(pitch)<1.20f && fabsf(roll)<.25f))
             return fault;
         ++imu_diag.gyro_only;
         ++imu_diag.shock_ticks;
@@ -31,7 +31,7 @@ static inline ImuFault attitude_accel_check(float g2,float az,float pitch,float 
         return IMU_OK;
     }
     if (fault==IMU_OK || !imu_diag.moving || !imu_diag.balancing) imu_diag.gyro_only=0;
-    else if (imu_diag.gyro_only<(imu_diag.falling?125U:55U) &&
+    else if (imu_diag.gyro_only<(imu_diag.stair_flight?195U:imu_diag.falling?125U:55U) &&
              fabsf(pitch)<0.35f && fabsf(roll)<0.30f) {
         ++imu_diag.gyro_only;
         ++imu_diag.shock_ticks;

@@ -1,0 +1,3 @@
+oblique 0
+verify_full_braking 0
+verify_full_impacts 0

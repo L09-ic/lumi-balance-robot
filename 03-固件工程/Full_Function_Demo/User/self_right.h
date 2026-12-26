@@ -4,9 +4,9 @@
 /* Private to stand.c. All times are 2 ms control ticks except wall-clock
    deadlines. A low switch qualifies a single attempt, never a high retry. */
 typedef struct {
-    unsigned low_ticks, ticks, upright, contact_ticks;
+    unsigned low_ticks, ticks, upright, contact_ticks, waiting, ready;
     uint32_t low_at, contact_at;
-    int direction, active, lifted;
+    int direction, active, lifted, parked_low;
     float rate, speed, initial[N];
 } Righting;
 static Righting rise;
@@ -23,23 +23,48 @@ static int sticks_centered(void)
 
 /* During passive contact a hip can rest on the CAD stop. The ordinary
    27.5..83.5 degree balance envelope is still required for handoff. */
+/* Passive only. In a resting tripod the idlers and just one tire
+   support the machine. An elevated tire has a NEGATIVE estimated gap.
+   Do not use this test in HOLD or to authorize wheel push. */
+static const char *rise_wait="WAIT_STILL";
+static int rest_valid;
+static float rest_gap[2];
 static int parked_side(void)
 {
     const Attitude *a=&sample.imu;
-    float pitch=fabsf(a->pitch);
-    int i;
-    if (!(pitch>26*DEG && pitch<65*DEG && fabsf(a->roll)<7*DEG &&
-          fabsf(a->wx)<.22f && fabsf(a->wy)<.22f && fabsf(a->wz)<.22f &&
-          sticks_centered())) return 0;
-    /* A near-zero gyro alone cannot establish a valid gravity reference. */
+    float pitch=fabsf(a->pitch),near_gap,other_gap;
+    int i,dir;
+    rest_valid=0;
+    rise_wait="WAIT_STICK";
+    if (!sticks_centered()) return 0;
+    rise_wait="WAIT_PITCH";
+    if (!(pitch>26*DEG && pitch<67*DEG)) return 0;
+    rise_wait="WAIT_ROLL";
+    if (!(fabsf(a->roll)<7*DEG)) return 0;
+    rise_wait="WAIT_GYRO";
+    if (!(fabsf(a->wx)<.22f && fabsf(a->wy)<.22f && fabsf(a->wz)<.22f)) return 0;
+    rise_wait="WAIT_GRAVITY";
     if (!(fabsf(imu_diag.acc[0]+sinf(a->pitch))<.09f &&
           fabsf(imu_diag.acc[1])<.16f &&
           fabsf(imu_diag.acc[2]-cosf(a->pitch))<.09f)) return 0;
-    for (i=0;i<N;i++)
-        if (!(fabsf(sample.vel[i])<(i%3==2 ? 2.f : .45f))) return 0;
-    if (fabsf(sample.pos[LA]-sample.pos[RA])>12*DEG ||
-        fabsf(sample.pos[LE]-sample.pos[RE])>12*DEG) return 0;
-    return support_pair(&sample,.012f,1);
+    for (i=0;i<N;i++) {
+        if (!(fabsf(sample.vel[i])<(i%3==2 ? 2.f : .45f))) {
+            rise_wait=i%3==2 ? "WAIT_WHEEL" : "WAIT_HIP";
+            return 0;
+        }
+    }
+    rise_wait="WAIT_LINKAGE";
+    dir=support_gaps(&sample,rest_gap);
+    if (!dir) return 0;
+    rest_valid=1;
+    /* Both kinematic chains must solve. The lowest drive tire must
+       coincide with the support plane, the other may be above it. */
+    near_gap=fmaxf(rest_gap[0],rest_gap[1]);
+    other_gap=fminf(rest_gap[0],rest_gap[1]);
+    rise_wait="WAIT_GROUND";
+    if (!(fabsf(near_gap)<=.024f && other_gap>=-.095f)) return 0;
+    rise_wait="WAIT_STILL";
+    return dir;
 }
 
 static int rise_edge(int motors, uint32_t now)
@@ -47,6 +72,7 @@ static int rise_edge(int motors, uint32_t now)
     int dir=motors ? parked_side() : 0;
     if (!dir || !rc_ok || dir!=rise.direction) rise.low_ticks=0;
     rise.direction=dir;
+    if (arm_switch==RC_LOW) rise.parked_low=fabsf(sample.imu.pitch)>24*DEG;
     if (arm_switch==RC_LOW && dir) {
         rise.low_at=now;
         if (rise.low_ticks<50U) ++rise.low_ticks;
@@ -68,7 +94,7 @@ static float rise_limit(float t,float cap)
 static const char *rise_control(uint32_t now)
 {
     const Attitude *a=&sample.imu;
-    int n,quiet=1;
+    int n,quiet=1,aligned=1;
     float mean=.5f*(sample.vel[LW]+sample.vel[RW]);
     float wheel, ramp, push, fold, posture;
     float lean=rise.direction*a->pitch;
@@ -95,7 +121,9 @@ static const char *rise_control(uint32_t now)
     /* Preload with a longer leg, then pull the legs in as wheel torque
        rises (422..484 ms). Return to the capture posture at 720..920 ms. */
     fold=k<211U ? 0.f : k<242U ? (k-211U)/31.f : 1.f;
-    posture=51.f+16.f*fold;
+    /* Preserve the tested forward trajectory. Rear support requires
+       more hip travel to unload the rear rollers before wheel capture. */
+    posture=rise.direction>0 ? 51.f+16.f*fold : 49.f+20.f*fold;
     if (k>360U) posture+=(62.f-posture)*rise_limit((k-360U)/100.f,1.f);
     for (n=0;n<N;n+=3) {
         int j;
@@ -112,13 +140,14 @@ static const char *rise_control(uint32_t now)
             t=9.f*(rise.initial[j]+blend*(target-rise.initial[j])-q)-.21f*dq;
             if (!(q>25*DEG && q<86*DEG && fabsf(dq)<19.f)) return "RISE_HIP";
             if (k>=200U && !(q>27.5f*DEG && q<83.5f*DEG)) return "RISE_TRAVEL";
-            if (k==200U && fabsf(q-target)>13*DEG) return "RISE_FOLD";
+            if (k>=190U && k<=200U &&
+                (fabsf(q-target)>8*DEG || fabsf(dq)>1.7f)) aligned=0;
             if (fabsf(dq)>1.5f) quiet=0;
             /* Extra torque is only available in the direction away from
                the upper stop, using a 28 ms travel prediction. */
             if (k>=200U && q>60*DEG && margin>0.f) {
                 t-=rise_limit(15.f*margin,1.4f);
-                t=fmaxf(t,-2.40f);
+                t=fmaxf(t,rise.direction>0 ? -2.40f : -2.85f);
             } else t=rise_limit(t,1.95f);
             torque[j]=sign*fminf(t,1.95f)*ramp;
         }
@@ -129,6 +158,17 @@ static const char *rise_control(uint32_t now)
         if (w*rise.direction>18.f && torque[n+2]*rise.direction>0.f) {
             float available=fmaxf(0.f,RISE_WHEEL_CAP-.01f-.12f*(rise.direction*w-18.f));
             torque[n+2]=rise_limit(torque[n+2],available);
+        }
+    }
+    if (k>=190U && k<=200U) {
+        if (aligned && fabsf(a->wy)<1.0f && support_pair(&sample,.016f,1)==rise.direction)
+            ++rise.ready;
+        else rise.ready=0;
+        if (k==200U && rise.ready<5U) {
+            /* Keep damping the wheels while the measured pose settles.
+               Repeat the end of the alignment segment, never the push. */
+            if (++rise.waiting>=125U) return "RISE_FOLD";
+            rise.ticks=200U;
         }
     }
     if (k>380U && quiet && fabsf(a->pitch)<5*DEG && fabsf(a->roll)<5*DEG &&

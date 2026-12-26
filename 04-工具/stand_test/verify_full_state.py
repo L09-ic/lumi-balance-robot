@@ -184,6 +184,12 @@ def expect_target_speed(raw):
     return raw_axis(raw, True, reverse) * cfg("MOTION_SPEED_MAX", 3.0)
 
 
+def spin_bonus(speed):
+    f=max(0.,1-abs(speed)/cfg("MOTION_SPIN_FADE",.5))
+    top=cfg("MOTION_TURN_MAX",1.35)
+    return (top-cfg("MOTION_TURN_ROLLING",top))*f*f*(3-2*f)
+
+
 def expect_turn_cap(speed_for_turn):
     tmax = cfg("MOTION_TURN_MAX", 1.35)
     tmin = cfg("MOTION_TURN_MIN", 0.66)
@@ -191,7 +197,7 @@ def expect_turn_cap(speed_for_turn):
     v = abs(speed_for_turn)
     base = cfg("MOTION_TURN_BASE", 1.05)
     cap = max(tmin, base - derate * v)
-    cap += (tmax - base) * max(0, 1 - v / cfg("MOTION_TURN_FADE_SPEED", 1.50))
+    cap += spin_bonus(v) + (cfg("MOTION_TURN_ROLLING",tmax) - base) * max(0, 1 - v / cfg("MOTION_TURN_FADE_SPEED", 1.50))
     return min(cap, cfg("MOTION_LATERAL_MAX", 1.98) / v) if v else cap
 
 
@@ -199,9 +205,10 @@ def expect_target_turn(raw, speed_for_turn=0.0):
     cap = expect_turn_cap(speed_for_turn)
     reverse = bool(int(cfg("MOTION_TURN_REVERSE", 0)))
     base = cfg("MOTION_TURN_BASE", 1.05)
-    gain = base + (cfg("MOTION_TURN_MAX", 1.35) - base) * max(
+    gain = base + (cfg("MOTION_TURN_ROLLING",cfg("MOTION_TURN_MAX",1.35)) - base) * max(
         0, 1 - abs(speed_for_turn) / cfg("MOTION_TURN_FADE_SPEED", 1.50))
-    return max(-cap, min(cap, raw_axis(raw, True, reverse) * gain))
+    axis=raw_axis(raw,True,reverse)
+    return max(-cap, min(cap, axis*(gain+axis*axis*spin_bonus(speed_for_turn))))
 
 
 def expect_leg_axis(raw):
@@ -753,7 +760,7 @@ def test_motion_mapping_unit(ctx):
             cruise_turn(ch2, ch4)
 
     # R20: check the full steering envelope independently of the macros.
-    turn_table = ((0.0, 1.35), (0.5, 1.17), (1.0, .99), (1.5, .81),
+    turn_table = ((0.0, 5.0 if "MOTION_TURN_ROLLING" in CFG else 1.35), (0.5, 1.17), (1.0, .99), (1.5, .81),
                   (2.0, .73), (2.5, .66), (3.0, .66))
     high_span = raw_max - raw_center - deadband
     for v, expected_cap in turn_table:
@@ -789,7 +796,7 @@ def test_motion_mapping_unit(ctx):
     # Full steering starts at 3 rad/s², then eases into the target.
     probe_reset(lib)
     prev = 0.0
-    for k in range(850):
+    for k in range(turn_ticks+800):
         p = probe(lib, ch4=tpos)
         near(p[5], turn_max)
         assert 0 <= p[1] - prev <= turn_step+2e-7
@@ -799,7 +806,7 @@ def test_motion_mapping_unit(ctx):
             assert turn_max*.65 < p[1] < turn_max
         prev = p[1]
     near(prev, turn_max, 1e-7)
-    near(probe(lib)[1], turn_max-turn_step)
+    near(probe(lib)[1], turn_max-(.012 if "MOTION_TURN_ROLLING" in CFG else turn_step))
 
     # --- incremental CH3: 0.1 s full deflection from 150 -> +7 mm, release holds
     probe_reset(lib)

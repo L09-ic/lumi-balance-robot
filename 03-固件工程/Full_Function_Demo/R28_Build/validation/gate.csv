@@ -1,0 +1,35 @@
+side,case,expected_status
+1,gap_high,WAIT_GROUND
+1,gap_low,WAIT_GROUND
+1,side,WAIT_ROLL
+1,pitch,WAIT_PITCH
+1,geometry,WAIT_LINKAGE
+1,stick,WAIT_STICK
+1,hip,WAIT_HIP
+1,wheel,WAIT_WHEEL
+1,gyro,WAIT_GYRO
+1,gravity,WAIT_GRAVITY
+1,interrupted,Dwell reset
+1,link,Loss reset
+1,ack_move,FRONT_READY
+1,ack_wheel,FRONT_READY
+1,jitter,FRONT_READY
+1,align,FRONT_READY
+1,stuck,FRONT_READY
+-1,gap_high,WAIT_GROUND
+-1,gap_low,WAIT_GROUND
+-1,side,WAIT_ROLL
+-1,pitch,WAIT_PITCH
+-1,geometry,WAIT_LINKAGE
+-1,stick,WAIT_STICK
+-1,hip,WAIT_HIP
+-1,wheel,WAIT_WHEEL
+-1,gyro,WAIT_GYRO
+-1,gravity,WAIT_GRAVITY
+-1,interrupted,Dwell reset
+-1,link,Loss reset
+-1,ack_move,REAR_READY
+-1,ack_wheel,REAR_READY
+-1,jitter,REAR_READY
+-1,align,REAR_READY
+-1,stuck,REAR_READY

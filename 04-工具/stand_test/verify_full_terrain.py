@@ -18,10 +18,11 @@ import plant
 
 
 def simulate(lib, name, events, seconds, step_mm=0, initial=150, mu=.7, drag=False, measure=False, filtered=False, kind="patch", wall_x=.9,
-             drop_angle=None, observe=None, up_angle=0):
+             drop_angle=None, observe=None, up_angle=0, stairs=None, transient_cap=None, substeps=4):
     if drop_angle is not None:
         assert kind == "down" and measure and filtered and step_mm > 0
-    xml = plant.model(mu=mu)
+    assert substeps>=4
+    xml = plant.model(mu=mu,step=.002/substeps)
     if step_mm and kind in ("up", "down", "wall"):
         # Both tires encounter a square edge. The wall can be moved for a longer run-up.
         h = step_mm/1000
@@ -48,11 +49,27 @@ def simulate(lib, name, events, seconds, step_mm=0, initial=150, mu=.7, drag=Fal
                        f'quat="{math.cos(a/2)} 0 0 {math.sin(a/2)}" contype="1" conaffinity="2"/>')
             else:
                 patch = f'<geom type="box" size="6 2 {h/2}" pos="{6+edge} 0 {h/2}" contype="1" conaffinity="2"/>'
+        if stairs is not None:
+            count, tread = stairs
+            assert kind=="down" and drop_angle==0 and count>=2 and tread>0
+            xml=xml.replace(f'name="floor" pos="0 0 {-h}"',f'name="floor" pos="0 0 {-count*h}"')
+            for level in range(1,count):
+                x=wall_x+(level-.5)*tread
+                patch+=(f'<geom type="box" size="{tread/2} 12 {h/2}" '
+                        f'pos="{x} 0 {-(level+.5)*h}" contype="1" conaffinity="2"/>')
         xml = xml.replace("<worldbody>", "<worldbody>" + patch)
     elif step_mm:
         # 25 cm long raised patch in the left tire track only.
         patch = (f'<geom type="box" size=".125 .065 {step_mm/2000}" '
                  f'pos=".90 .1325 {step_mm/2000}" contype="1" conaffinity="2"/>')
+        if stairs is not None:
+            count, tread = stairs
+            assert kind=="down" and drop_angle==0 and count>=2 and tread>0
+            xml=xml.replace(f'name="floor" pos="0 0 {-h}"',f'name="floor" pos="0 0 {-count*h}"')
+            for level in range(1,count):
+                x=wall_x+(level-.5)*tread
+                patch+=(f'<geom type="box" size="{tread/2} 12 {h/2}" '
+                        f'pos="{x} 0 {-(level+.5)*h}" contype="1" conaffinity="2"/>')
         xml = xml.replace("<worldbody>", "<worldbody>" + patch)
     p = mj.MjModel.from_xml_string(xml)
     if drag:
@@ -84,6 +101,11 @@ def simulate(lib, name, events, seconds, step_mm=0, initial=150, mu=.7, drag=Fal
     # MIT wire bounds are verified in replay_full.c. The plant has its own
     # torque/speed curve, independent of the firmware's normal wheel caps.
     joint = plant.JOINT["output_limit_Nm"]
+    if transient_cap is not None:
+        assert stairs and joint<=transient_cap<=plant.JOINT['peak_output_Nm']
+        joint=transient_cap
+        for key in plant.HIP_NAMES:
+            p.actuator(key).ctrlrange[:]=np.array([-joint,joint])/plant.JOINT["ratio"]
     motor_caps = np.array([joint, joint, plant.WHEEL_CAP]*2)
     floor = p.geom("floor").id
     for k in range(int(seconds * 500)):
@@ -102,6 +124,8 @@ def simulate(lib, name, events, seconds, step_mm=0, initial=150, mu=.7, drag=Fal
                 g = np.clip(g, -6., 6.)
             lib.inject_acc(*(g if k >= 100 else [0., 0., 1.]))
         state = lib.run_tick(host.Sample(*a), out, host.HIGH, 0, host.ERR)
+        if stairs and state!=host.HOLD and not lib.host_error_count():
+            break
         assert state == host.HOLD and not lib.host_error_count(), lib.host_error_text()
         delay.append(np.array(out))
         effort += (1 - math.exp(-.002/.006)) * (delay.popleft() - effort)
@@ -112,11 +136,16 @@ def simulate(lib, name, events, seconds, step_mm=0, initial=150, mu=.7, drag=Fal
                 p.dof_frictionloss[idx] = .09+(.28*ratio-.09)*math.exp(-(d.qvel[idx]/.24)**2)
         omega = np.array(a[6:12])
         cap = plant.available_torque(motor_caps, omega, effort)
+        if transient_cap is not None:
+            # Extra current is assumed only in braking quadrants, with
+            # the original rated curve retained when driving a joint.
+            normal=np.array([plant.JOINT["output_limit_Nm"],plant.JOINT["output_limit_Nm"],plant.WHEEL_CAP]*2)
+            cap=np.where(omega*effort<0,cap,plant.available_torque(normal,omega,effort))
         d.ctrl[:] = np.clip(effort, -cap, cap) / p.actuator_gear[:, 0]
         low = landed = 0
         body_contact = False
         min_load = 1e6
-        for _ in range(4):
+        for _ in range(substeps):
             mj.mj_step(p, d)
             stops.sample(d)
             if measure and k >= 100:
@@ -140,7 +169,7 @@ def simulate(lib, name, events, seconds, step_mm=0, initial=150, mu=.7, drag=Fal
                         landed |= 1 << idx
                 min_load = min(min_load, *loads)
                 if min(loads)<.1:
-                    low += .5
+                    low += 2./substeps
         hips = np.abs(np.degrees([a[i] for i in (0, 1, 3, 4)]))
         rows.append([k/500, lib.read_cmd_speed(), lib.read_bal_speed(),
                      math.degrees(a[12]), math.degrees(a[13]),

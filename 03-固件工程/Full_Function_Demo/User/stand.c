@@ -419,7 +419,7 @@ static void stop(const char *why, uint32_t now)
         last_stop.why[i]=0;
         last_stop.at=now;
         last_stop.s=sample;
-        last_stop.ticks=rise.ticks;
+        last_stop.ticks=rise.ticks+rise.waiting;
         last_stop.contact=rise.contact_ticks;
     }
     soft_trip=(state==ENABLING)&&!rise.active&&!kill&&arm_switch==RC_HIGH;
@@ -689,10 +689,22 @@ static void aux_telemetry(uint32_t now)
        req is the capped request, not a claim that the driver accepted it.
        tqraw is the driver-reported MIT torque code, with age per motor. */
 #if defined(FIXED_R11) && !defined(FIXED_HOST)
+    if (state==READY && arm_switch==RC_LOW && rise.parked_low) {
+        snprintf(buf,sizeof(buf),
+            "[R28_GATE] ms=%lu why=%s low_ms=%u gap_valid=%d gap10=%d,%d "
+            "ch2=%u ch3=%u ch4=%u gyro100=%d,%d,%d qd100=%d,%d,%d,%d\r\n",
+            (unsigned long)now,reason,2U*rise.low_ticks,rest_valid,
+            rest_valid?(int)(rest_gap[0]*10000.f):0,rest_valid?(int)(rest_gap[1]*10000.f):0,
+            (unsigned)rc_frame.ch[1],(unsigned)rc_frame.ch[2],(unsigned)rc_frame.ch[3],
+            (int)(sample.imu.wx*100),(int)(sample.imu.wy*100),(int)(sample.imu.wz*100),
+            (int)(sample.vel[LA]*100),(int)(sample.vel[LE]*100),
+            (int)(sample.vel[RA]*100),(int)(sample.vel[RE]*100));
+        log_write(buf);
+    }
     if (!hot && last_stop.why[0]) {
         const Sample *s=&last_stop.s;
         snprintf(buf,sizeof(buf),
-            "[R26_LAST] ms=%lu why=%s rise_ms=%u contact_ms=%u P10=%d R10=%d wy100=%d "
+            "[R28_LAST] ms=%lu why=%s rise_ms=%u contact_ms=%u P10=%d R10=%d wy100=%d "
             "q10=%d,%d,%d,%d w100=%d,%d off=%u\r\n",
             (unsigned long)last_stop.at,last_stop.why,2U*last_stop.ticks,2U*last_stop.contact,
             (int)(s->imu.pitch*(10.f/DEG)),(int)(s->imu.roll*(10.f/DEG)),(int)(100.f*s->imu.wy),
@@ -702,7 +714,7 @@ static void aux_telemetry(uint32_t now)
         log_write(buf);
     }
     snprintf(buf,sizeof(buf),
-        "[R26] ms=%lu rc=%d ch2=%u ch4=%u v=%d w=%d x=%d ref=%d trim=%d comp=%d "
+        "[R28] ms=%lu rc=%d ch2=%u ch4=%u v=%d w=%d x=%d ref=%d trim=%d comp=%d "
         "active=%d anchor=%d park=%u catch=%u imu=%u tol=%u why=%s "
         "req=%d,%d,%d,%d,%d,%d tqraw=%u,%u,%u,%u,%u,%u age=%lu,%lu,%lu,%lu,%lu,%lu\r\n",
         (unsigned long)now,rc_ok,(unsigned)(rc_ok?rc_frame.ch[1]:0),
@@ -823,8 +835,11 @@ static void step(uint32_t now)
     /* Previous solved wheel speed, filtered over 80 ms for dV/dt.
        Keep tracking the filter at rest so launch has no derivative kick. */
     imu_diag.rising=state==RISING;
+    imu_diag.rear_fold=state==RISING && rise.direction<0 &&
+                       rise.ticks>=210U && rise.ticks<=285U;
     imu_diag.moving=imu_diag.balancing && bal.motion_used;
     imu_diag.falling=bal.deep_drop && bal.drop_ticks>DROP_COOLDOWN;
+    imu_diag.stair_flight=imu_diag.falling && bal.flight_ticks && !bal.diagonal;
     imu_diag.speed=imu_diag.balancing ? bal.speed : 0.f;
     imu_diag.forward_acc=(imu_diag.speed-imu_diag.speed_lp)/0.080f;
     imu_diag.speed_lp+=DT*imu_diag.forward_acc;
@@ -858,12 +873,14 @@ static void step(uint32_t now)
         if (on && motors && (request || state==READY || attempting) && due(now,retry_at)) {
             int valid;
             memset(&bal,0,sizeof(bal));
-            valid=request || balance_step(&bal,&sample,torque,1,NULL);
+            /* A rejected fallen request must never become an ordinary
+               start if the chassis is picked up with CH6 still high. */
+            valid=request || (!rise.parked_low && balance_step(&bal,&sample,torque,1,NULL));
             if (!valid) {
                 rejected=1;
                 /* A failed fallen-pose request must not re-arm by itself
                    when someone subsequently picks the robot up. */
-                attempting=fabsf(sample.imu.pitch)<40*DEG &&
+                attempting=!rise.parked_low && fabsf(sample.imu.pitch)<40*DEG &&
                            fabsf(sample.imu.roll)<7*DEG &&
                            !support_pair(&sample,.012f,0);
                 retry_at=now+RETRY_HOLD_MS;
@@ -871,6 +888,7 @@ static void step(uint32_t now)
                 indicator=LED_STOP;
                 reason=(fabsf(sample.imu.pitch)>=15*DEG || fabsf(sample.imu.roll)>=12*DEG)?
                        "TILT_LIMIT":"SUPPORT_LIMIT";
+                if (rise.parked_low) reason=rise_wait;
                 capture_refusal(now);
                 if (!motor_query()) motor_abort();
                 return;
@@ -892,7 +910,7 @@ static void step(uint32_t now)
             reason=!link?"NO_RC":!motors?"CHECK_DRIVES":!low?"SWITCH_LOW":"SWITCH_HIGH";
             if (state==READY && fabsf(sample.imu.pitch)>24*DEG) {
                 if (rise.low_ticks>=50U) reason=rise.direction>0?"FRONT_READY":"REAR_READY";
-                else { indicator=LED_WAIT; reason="RISE_WAIT"; }
+                else { indicator=LED_WAIT; reason=rise_wait; }
             }
         }
         if (!motor_query()) motor_abort();
@@ -1097,7 +1115,8 @@ static void step(uint32_t now)
 #endif
         /* A failed send can still have updated one side. */
         if (wheel_recovery(&bal) || drop_joint_boost(&bal)) recovery_sent=1;
-        if (!motor_command(torque,ramp,wheel_recovery(&bal),drop_joint_boost(&bal))) {
+        if (!motor_command(torque,ramp,wheel_recovery(&bal),
+                           bal.stair_load ? (MOTOR_STAIRS | (int)bal.stair_load) : drop_joint_boost(&bal))) {
             if (hold_relaxed()) { hold_tolerate("TX"); return; }
             stop("TX",now); return;
         }

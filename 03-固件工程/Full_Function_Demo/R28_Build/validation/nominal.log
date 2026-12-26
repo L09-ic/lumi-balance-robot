@@ -1,0 +1,67 @@
+PASS fall, OFF, re-arm 1 0.106
+PASS fall, OFF, re-arm 1 0.15
+PASS fall, OFF, re-arm 1 0.2
+PASS long legs / single side 1
+PASS 1 high_boot
+PASS 1 lost
+PASS 1 short_low
+PASS 1 stick
+PASS 1 motion
+PASS 1 side
+PASS 1 ack
+PASS 1 stuck
+PASS 1 low
+PASS 1 stall
+PASS 1 timeout
+PASS 1 middle
+PASS 1 radio
+PASS 1 failsafe
+PASS 1 gyro
+PASS 1 can
+PASS 1 tx
+PASS 1 late
+PASS 1 kill
+PASS 1 hip
+PASS 1 spin
+PASS 1 cancel
+PASS 1 no_off
+PASS fall, OFF, re-arm -1 0.106
+PASS fall, OFF, re-arm -1 0.15
+PASS fall, OFF, re-arm -1 0.2
+PASS long legs / single side -1
+PASS -1 high_boot
+PASS -1 lost
+PASS -1 short_low
+PASS -1 stick
+PASS -1 motion
+PASS -1 side
+PASS -1 ack
+PASS -1 stuck
+PASS -1 low
+PASS -1 stall
+PASS -1 timeout
+PASS -1 middle
+PASS -1 radio
+PASS -1 failsafe
+PASS -1 gyro
+PASS -1 can
+PASS -1 tx
+PASS -1 late
+PASS -1 kill
+PASS -1 hip
+PASS -1 spin
+PASS -1 cancel
+PASS -1 no_off
+PASS cycle FALL_FRONT 0.106 0 41.42 41.42 1428
+PASS cycle FALL_FRONT 0.106 1 41.42 41.42 1520
+PASS cycle FALL_FRONT 0.15 0 51.25 51.25 1416
+PASS cycle FALL_FRONT 0.15 1 51.25 51.25 1436
+PASS cycle FALL_FRONT 0.2 0 59.24 59.24 1428
+PASS cycle FALL_FRONT 0.2 1 59.24 59.24 1472
+PASS cycle FALL_REAR 0.106 0 -41.19 -41.19 1414
+PASS cycle FALL_REAR 0.106 1 -41.19 -41.19 1486
+PASS cycle FALL_REAR 0.15 0 -51.02 -51.02 1396
+PASS cycle FALL_REAR 0.15 1 -51.02 -51.02 1406
+PASS cycle FALL_REAR 0.2 0 -59.01 -59.01 1414
+PASS cycle FALL_REAR 0.2 1 -59.01 -59.01 1448
+Passed 180 of 180
