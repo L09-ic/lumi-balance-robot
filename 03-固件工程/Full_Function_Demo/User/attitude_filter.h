@@ -14,6 +14,22 @@ static inline ImuFault attitude_accel_check(float g2,float az,float pitch,float 
     /* Rapid hip motion briefly invalidates specific force. Integrate fresh
        gyro samples across at most 40 ms of invalid force, 70 ms on the rear fold, or 110 ms near
        upright. SPI, stale samples and IDs still fail. */
+    /* During squat, bridge one isolated positive Z spike only. A second
+       invalid sample, inverted axis, bad gyro or SPI fault still trips.
+       A bridged sample disqualifies the entire launch dwell. */
+    if (imu_diag.squatting && fault!=IMU_OK) {
+        if (imu_diag.gyro_only || !(az>2.4f && g2<10.24f &&
+            fabsf(pitch)<.10f && fabsf(roll)<.070f)) return fault;
+        ++imu_diag.gyro_only;
+        ++imu_diag.shock_ticks;
+        return IMU_OK;
+    }
+    if (imu_diag.jumping && fault!=IMU_OK) {
+        if (imu_diag.gyro_only>=210U || !(fabsf(pitch)<.35f && fabsf(roll)<.30f)) return fault;
+        ++imu_diag.gyro_only;
+        ++imu_diag.shock_ticks;
+        return IMU_OK;
+    }
     if (imu_diag.rising && fault!=IMU_OK) {
         if (imu_diag.gyro_only>=(fabsf(pitch)<.35f?55U:imu_diag.rear_fold?35U:20U) || !(fabsf(pitch)<1.20f && fabsf(roll)<.25f))
             return fault;
@@ -47,7 +63,7 @@ static inline ImuFault attitude_accel_check(float g2,float az,float pitch,float 
 static inline void attitude_update(Attitude *v,const float a[3],float g2)
 {
     float sr,cr,pitch=v->pitch,roll=v->roll;
-    float pitch_gain=0.002f;
+    float pitch_gain=0.002f,roll_gain=0.002f;
 #ifdef FIXED_R11
     /* A short calibration can include nearly constant body motion. Estimate
        the residual Y bias from persistent gravity innovation. Both the rate
@@ -74,7 +90,7 @@ static inline void attitude_update(Attitude *v,const float a[3],float g2)
     float gravity[3];
     /* During the bounded righting manoeuvre, translational acceleration
        corrupts the gravity reference. Freeze bias learning until handoff. */
-    if (imu_diag.gyro_only || imu_diag.rising) {
+    if (imu_diag.gyro_only || imu_diag.rising || imu_diag.jumping) {
         v->pitch=pitch;
         v->roll=roll;
         return;
@@ -101,7 +117,9 @@ static inline void attitude_update(Attitude *v,const float a[3],float g2)
            tens of degrees. Reacquire gravity while stationary and passive. */
         if (!imu_diag.balancing && fabsf(pitch+error)>.4f &&
             fabsf(v->wy)<.10f && fabsf(v->wx)<.10f && fabsf(v->wz)<.10f) {
-            pitch_gain=.06f;
+            /* A fall can leave a large roll integration error. Use
+               both gravity angles only while passive and still. */
+            pitch_gain=roll_gain=.06f;
             bias_gain=0.f;
         }
 #endif
@@ -118,7 +136,7 @@ static inline void attitude_update(Attitude *v,const float a[3],float g2)
         }
 #endif
         pitch+=pitch_gain*error;
-        roll+=0.002f*(atan2f(a[1],a[2])-roll);
+        roll+=roll_gain*(atan2f(a[1],a[2])-roll);
     }
     v->pitch=pitch; v->roll=roll;
 }

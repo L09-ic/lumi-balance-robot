@@ -28,7 +28,7 @@ GitHub 仓库：<https://github.com/L09-ic/lumi-balance-robot>
 | 电源 / 灯带 / 电量显示 | `03-固件工程/battery-ws2812-demo` | 已实机跑过，5V 反接已解决 |
 | SBUS 十通道遥控 | `03-固件工程/SBUS_RC_Test` | 已实机验证 |
 | 定腿长平衡 | [Fixed_Balance](03-固件工程/Fixed_Balance/README.md) | R30 用户反馈已基本平衡，作为全功能 demo 基线；R31–R42 持续改进低速起转与偏航，**R42 已烧录** |
-| **全功能 demo** | [Full_Function_Demo](03-固件工程/Full_Function_Demo/README.md) | **R27**（2026-12-27，最新，**未烧录**）：基于已实测的 R26；在 R5 运动基线（常驻 150 mm、CH3 增量式高度）上加入 ToF 避障提示、灯带/电池/SBUS/蜂鸣器/FreeRTOS，以及**倒地失能 + CH6 起身准备、连续下阶、原地 5 rad/s 偏航**；R27 已离线编译并完成多组仿真验证（部分判据未通过，详见 [全功能 R27 验证](docs/全功能R27验证.md)），实机待验证 |
+| **全功能 demo** | [Full_Function_Demo](03-固件工程/Full_Function_Demo/README.md) | **R33**（2026-12-27，最新，**未烧录**）：在 R5 运动基线（常驻 150 mm、CH3 增量式高度）上加入 ToF 避障提示、灯带/电池/SBUS/蜂鸣器/FreeRTOS，以及倒地失能、CH6 起身识别和 **CH5 原地/低速跳跃**；R28 起身识别已实车验证，R29–R32 的跳跃与起身改进已上机迭代（仍偶发未跳起、前栽或起身超调），R33 增强倒地就绪识别与起跳可靠性，已离线编译并核验，实机待验证，详见 [全功能 R33 验证](docs/全功能R33验证.md) |
 
 细节和遗留问题见 [`docs/项目现状与待办.md`](docs/项目现状与待办.md)；全功能 demo 各轮改动、操作流程和实机反馈集中在
 [`03-固件工程/Full_Function_Demo/README.md`](03-固件工程/Full_Function_Demo/README.md)。

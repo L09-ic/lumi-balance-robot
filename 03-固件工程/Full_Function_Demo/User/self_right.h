@@ -4,9 +4,9 @@
 /* Private to stand.c. All times are 2 ms control ticks except wall-clock
    deadlines. A low switch qualifies a single attempt, never a high retry. */
 typedef struct {
-    unsigned low_ticks, ticks, upright, contact_ticks, waiting, ready;
+    unsigned low_ticks, ticks, upright, rolling, contact_ticks, waiting, ready;
     uint32_t low_at, contact_at;
-    int direction, active, lifted, parked_low;
+    int direction, active, lifted, parked_low, steep;
     float rate, speed, initial[N];
 } Righting;
 static Righting rise;
@@ -38,7 +38,7 @@ static int parked_side(void)
     rise_wait="WAIT_STICK";
     if (!sticks_centered()) return 0;
     rise_wait="WAIT_PITCH";
-    if (!(pitch>26*DEG && pitch<67*DEG)) return 0;
+    if (!(pitch>26*DEG && pitch<68.5f*DEG)) return 0;
     rise_wait="WAIT_ROLL";
     if (!(fabsf(a->roll)<7*DEG)) return 0;
     rise_wait="WAIT_GYRO";
@@ -62,7 +62,15 @@ static int parked_side(void)
     near_gap=fmaxf(rest_gap[0],rest_gap[1]);
     other_gap=fminf(rest_gap[0],rest_gap[1]);
     rise_wait="WAIT_GROUND";
-    if (!(fabsf(near_gap)<=.024f && other_gap>=-.095f)) return 0;
+    /* A folded leg opposite a swept leg can put the unloaded tire
+       105 mm above the plane. The extra range requires a much tighter
+       contact fit, low roll and a valid, stationary gravity vector. */
+    if (pitch>=67*DEG || other_gap<-.095f) {
+        if (pitch>=67*DEG) rise_wait="WAIT_PITCH";
+        if (!(fabsf(near_gap)<=.008f && other_gap>=-.110f &&
+              fabsf(a->roll)<3*DEG && fabsf(imu_diag.acc[1])<.07f &&
+              fabsf(imu_diag.acc[2]-cosf(pitch))<.045f)) return 0;
+    } else if (!(fabsf(near_gap)<=.024f)) return 0;
     rise_wait="WAIT_STILL";
     return dir;
 }
@@ -94,14 +102,17 @@ static float rise_limit(float t,float cap)
 static const char *rise_control(uint32_t now)
 {
     const Attitude *a=&sample.imu;
-    int n,quiet=1,aligned=1;
+    int n,quiet=1,aligned=1,slow=1;
     float mean=.5f*(sample.vel[LW]+sample.vel[RW]);
-    float wheel, ramp, push, fold, posture;
+    float wheel, ramp, push, fold, posture, offset=0.f, onset=18.f;
     float lean=rise.direction*a->pitch;
     unsigned k=rise.ticks++;
     if (!sticks_centered()) return "RISE_STICK";
     if (now-started>=2600U || k>=1300U) return "RISE_TIMEOUT";
-    if (!(lean> -24*DEG && lean<68*DEG && fabsf(a->roll)<14*DEG &&
+    /* Allow the extra starting angle only during the initial fold
+       on steep qualified starts. Wheel drive begins after tick 200. */
+    if (!k) rise.steep=lean>=67*DEG;
+    if (!(lean> -24*DEG && lean<(rise.steep && k<150U ? 69.5f:68.f)*DEG && fabsf(a->roll)<14*DEG &&
           fabsf(a->wx)<6.f && fabsf(a->wy)<8.4f && fabsf(a->wz)<5.f))
         return "RISE_POSE";
     if (k<=200U && lean<22*DEG) return "RISE_MOVED";
@@ -118,22 +129,46 @@ static const char *rise_control(uint32_t now)
     /* Capture drift as upright is approached. A small CoM offset and
        gearbox drag can otherwise keep both wheels rolling at handoff. */
     if (k>430U) wheel+=rise_limit((k-430U)/150.f,1.f)*.05f*rise_limit(rise.speed,5.f);
+    /* Advance the positive drive taper during rapid front lift or
+       fast wheel run-up. Keep full reverse authority and the trip. */
+    if (rise.direction>0 && rise.rate< -2.4f)
+        onset-=rise_limit(( -2.4f-rise.rate)*1.25f,1.8f);
+    if (rise.direction>0 && mean>22.f)
+        onset-=rise_limit((mean-22.f)*.25f,1.25f);
+    /* Catch a fast rearward swing before crossing vertical. Blend
+       in over 10 degrees. The same shaft torque and rate trips apply. */
+    if (rise.direction>0 && lean<14*DEG && rise.rate< -3.15f && rise.speed>12.f) {
+        float w=rise_limit((14*DEG-lean)/(10*DEG),1.f);
+        wheel+=w*rise_limit(.32f*(rise.rate+3.15f),.48f);
+    }
+    /* Ease the speed term while rolling beyond upright. */
+    if (rise.direction>0 && rise.speed>6.f && lean< -7*DEG) {
+        float approach=rise_limit((-7*DEG-lean)/(10*DEG),1.f);
+        wheel-=approach*rise_limit(.020f*(rise.speed-6.f),.21f);
+    }
     /* Preload with a longer leg, then pull the legs in as wheel torque
        rises (422..484 ms). Return to the capture posture at 720..920 ms. */
     fold=k<211U ? 0.f : k<242U ? (k-211U)/31.f : 1.f;
-    /* Preserve the tested forward trajectory. Rear support requires
+    /* Preserve the initial front fold. Rear support requires
        more hip travel to unload the rear rollers before wheel capture. */
     posture=rise.direction>0 ? 51.f+16.f*fold : 49.f+20.f*fold;
     if (k>360U) posture+=(62.f-posture)*rise_limit((k-360U)/100.f,1.f);
+    /* Temporary fore/aft hip bias through capture. Fade to the
+       normal loaded stance as the wheels slow. */
+    if (rise.direction>0 && rise.speed>4.f && lean<4*DEG) {
+        float blend=rise_limit((4*DEG-lean)/(16*DEG),1.f);
+        offset=blend*rise_limit(.008f*(rise.speed-4.f),5*DEG);
+    }
     for (n=0;n<N;n+=3) {
         int j;
         float w=sample.vel[n+2];
         if (!(fabsf(w)<34.f)) return "RISE_WHEEL";
         if (fabsf(w)>3.f) quiet=0;
+        if (!(fabsf(w)<5.f)) slow=0;
         for (j=n;j<n+2;j++) {
             float sign=j==n ? 1.f : -1.f;
             float q=sign*sample.pos[j], dq=sign*sample.vel[j];
-            float target=(posture-sign*rise.direction*(1.f-fold))*DEG;
+            float target=(posture-sign*rise.direction*(1.f-fold))*DEG-sign*offset;
             float margin=q+.028f*dq-76*DEG;
             float t, blend=k<150U ? k/150.f : 1.f;
             if (!k) rise.initial[j]=q;
@@ -142,7 +177,8 @@ static const char *rise_control(uint32_t now)
             if (k>=200U && !(q>27.5f*DEG && q<83.5f*DEG)) return "RISE_TRAVEL";
             if (k>=190U && k<=200U &&
                 (fabsf(q-target)>8*DEG || fabsf(dq)>1.7f)) aligned=0;
-            if (fabsf(dq)>1.5f) quiet=0;
+            if (fabsf(dq)>1.5f) quiet=slow=0;
+            if (q<56*DEG || q>75*DEG) slow=0;
             /* Extra torque is only available in the direction away from
                the upper stop, using a 28 ms travel prediction. */
             if (k>=200U && q>60*DEG && margin>0.f) {
@@ -155,8 +191,8 @@ static const char *rise_control(uint32_t now)
         torque[n+2]=rise_limit(push*(wheel+.018f*mean)-.018f*w,RISE_WHEEL_CAP-.01f)*ramp;
         /* Withdraw only positive drive along the fall direction. Preserve
            reverse braking and the independent 34 rad/s overspeed stop. */
-        if (w*rise.direction>18.f && torque[n+2]*rise.direction>0.f) {
-            float available=fmaxf(0.f,RISE_WHEEL_CAP-.01f-.12f*(rise.direction*w-18.f));
+        if (w*rise.direction>onset && torque[n+2]*rise.direction>0.f) {
+            float available=fmaxf(0.f,RISE_WHEEL_CAP-.01f-.12f*(rise.direction*w-onset));
             torque[n+2]=rise_limit(torque[n+2],available);
         }
     }
@@ -175,6 +211,16 @@ static const char *rise_control(uint32_t now)
         fabsf(a->wy)<.45f && fabsf(a->wx)<.55f && fabsf(a->wz)<.55f)
         ++rise.upright;
     else rise.upright=0;
+    /* Forward rise: a small static load offset may keep BOTH wheels
+       rolling even after the chassis has settled. Require 100 ms of
+       coherent motion and low body rates before passing to balance.
+       Keep the normal startup pose check and the original deadline. */
+    if (rise.direction>0 && k>=930U && rise.lifted && slow &&
+        sample.vel[LW]*sample.vel[RW]>0.f && fabsf(sample.vel[LW]-sample.vel[RW])<1.5f &&
+        fabsf(a->pitch)<8*DEG && fabsf(a->roll)<4*DEG &&
+        fabsf(a->wy)<.25f && fabsf(a->wx)<.35f && fabsf(a->wz)<.35f)
+        ++rise.rolling;
+    else rise.rolling=0;
     return NULL;
 }
 #endif

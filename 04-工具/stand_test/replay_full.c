@@ -192,11 +192,11 @@ void log_clear(void) { h_log_len = 0U; h_log[0] = 0; }
 /* Battery / LEDRC / WS2812 / buzzer stubs                             */
 /* ------------------------------------------------------------------ */
 #define HOST_BAT_MV 23456U
-uint32_t Battery_GetVoltage_mV(void) { return HOST_BAT_MV; }
+uint32_t Battery_GetVoltage_mV(void) { return h_fault==56 ? 20500U : HOST_BAT_MV; }
 uint32_t Battery_GetCellVoltage_mV(void) { return HOST_BAT_MV / 6U; }
 uint8_t Battery_GetSOC(void) { return 78U; }
 uint16_t Battery_GetRaw(void) { return 33456U; }
-uint8_t Battery_IsValid(void) { return 1U; }
+uint8_t Battery_IsValid(void) { return h_fault!=57; }
 
 static int host_vra_online(void)
 {
@@ -365,6 +365,9 @@ static int HAL_FDCAN_AddMessageToTxFifoQ(FDCAN_HandleTypeDef *h,
         float max_t = i == LW ? 0.70f : (i == RW ? 0.56f : JOINT_CAP);
         float ratio = i % 3 == 2 ? mock_ratio(i) : 15.76470588f;
         float scale = i % 3 == 2 ? ratio / 15.76470588f : 1.f;
+#ifdef MOTOR_JUMP
+        if (i%3!=2 && bal.jump.phase) max_t=bal.jump.phase==J_PUSH ? JUMP_PEAK : LANDING_JOINT_CAP;
+#endif
         if (i%3!=2 && drop_joint_boost(&bal)) max_t=LANDING_JOINT_CAP;
 #ifdef STAIR_JOINT_CAP
         if (i%3!=2 && (bal.stair_load & (1U<<(i/3))) && landing_active(&bal)) max_t=STAIR_JOINT_CAP;
@@ -481,7 +484,7 @@ static void host_feed(int i)
     d[3] = (uint8_t)(v >> 4);
     d[4] = (uint8_t)(v << 4);
     d[5] = 0;
-    d[6] = d[7] = 30;
+    d[6] = d[7] = h_fault==58 ? 61 : 30;
     if (!decode(a->bus, a->mst, d, now_ms, state == TRIPPED ? 0 : (int)hot))
         HFAIL("feedback decode failed i=%d state=%d hot=%d fault=%d",
               i, (int)state, (int)hot, h_fault);
@@ -520,7 +523,7 @@ int run_tick(Sample *in, float *out, int sw, int command, int error)
     DWT->CYCCNT += (error == 51) ? 2U * period : period;
 
     /* Injected SBUS frame. */
-    h_remote.tick = now_ms - (error == 2 ? 80U : 0U);
+    if (error!=59) h_remote.tick = now_ms - (error == 2 ? 80U : 0U);
     h_remote.flags = error == 3 ? 8U : (error == 47 ? 4U : 0U);
     h_remote.end_byte = 0;
     for (i = 0; i < 16; i++) h_remote.ch[i] = h_rc_ch[i];
@@ -849,3 +852,9 @@ const char *next_motion(void)
 
 int host_error_count(void) { return h_host_fail; }
 const char *host_error_text(void) { return h_host_msg; }
+
+#ifdef MOTOR_JUMP
+unsigned jump_phase(void) { return bal.jump.phase; }
+unsigned jump_number(void) { return jump_count; }
+const char *jump_status(void) { return jump_reason; }
+#endif

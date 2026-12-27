@@ -99,6 +99,7 @@ R4 全关 R30 稳定项后一推就翻 → R5 恢复 fixed_load/fixed_assist/sti
 | 提交 / 推送 Gitee（可选镜像） | 首次 `.\04-工具\push_gitee.ps1 <Gitee用户名> -RemoteName gitee`；`git push gitee master` |
 | 查未进库的大文件 | `.\04-工具\backup_ignored.ps1` |
 
+- 每次创建 Keil 工程都要继承用户的调试器和下载设置。复制已配置的 .uvoptx、DebugConfig 及相关初始化文件，更新版本路径，编译后复核调试器、接口、时钟和 Flash 算法。本车用 Horco CMSIS-DAP，若新工程只有默认 UL2CM3，先核对前一版的 CMSIS_AGDI 配置。
 - Keil MDK 5（ARM V5.43a）装在 `E:\app\keil5`，命令行入口 `E:\app\keil5\UV4\UV4.exe`。
 - 烧写工具 STM32CubeProgrammer 2.16，`STM32_Programmer_CLI.exe`。
 - Python：`04-工具/pdf_index.py` 用**任意 Python 3** 都能跑（脚本自己把 `04-工具/pylibs` 加进

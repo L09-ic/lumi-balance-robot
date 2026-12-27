@@ -19,6 +19,16 @@ RISING=5
 
 def run(task):
     dll,sign,l,drag,mu,com,settle,verbose,profile,*fixture=task
+    # Optional R32 replay of residual forward drive near upright.
+    # Wheel effort still goes through the same speed and torque bounds.
+    roll_error=0.
+    if len(fixture)==4 and isinstance(fixture[-1],dict):
+        roll_error=m.radians(fixture[-1]['roll_error'])
+        fixture=fixture[:-1]
+    surge=0.
+    if len(fixture)==1 and isinstance(fixture[0],dict):
+        surge=fixture[0]['surge']
+        fixture=[]
     friction,hip_loss,damping,gain,lag,inertia=profiles[profile]
     p=model(mu=mu,com=(com,0),c=friction)
     for name in plant.HIP_NAMES:
@@ -38,6 +48,7 @@ def run(task):
         mj.mj_forward(p,d)
         z=[d.geom(i+'tire').xpos[2]-.068 for i in 'LR']
         assert abs(min(z))<1.e-6 and max(z)<.18,z
+    upright_ms=None; near_rate=0.; near_speed=0.
     gapmax=0.;first_lift=None;pre_pitch=0;rollout=0.
     rollers=(1,2) if sign>0 else (3,4)
     out=host.Vec();delay=deque([np.zeros(6),np.zeros(6)]);effort=np.zeros(6)
@@ -51,7 +62,7 @@ def run(task):
             lib=ctx.fresh_full()
             lib.inject_acc.argtypes=[host.F]*3
             lib.seed_imu.argtypes=[host.F]*2
-            lib.seed_imu(*plant_sample(d)[12:14])
+            lib.seed_imu(plant_sample(d)[12],plant_sample(d)[13]+roll_error)
             lib.estimated_pitch.restype=host.F
             lib.estimated_roll.restype=host.F
             for k in range(-150,2000):
@@ -61,6 +72,10 @@ def run(task):
                 lib.inject_acc(*g)
                 st=lib.run_tick(host.Sample(*a),out,host.HIGH if k>=0 else host.LOW,0,host.ERR)
                 if lib.host_error_count():raise ValueError(lib.host_error_text())
+                if k>200 and abs(a[12])<5*host.DEG and st==RISING:
+                    if upright_ms is None:upright_ms=k*2
+                    near_rate=max(near_rate,abs(a[15]))
+                    near_speed=max(near_speed,abs(d.qvel[0]))
                 if not seq or st!=seq[-1]:seq.append(st)
                 if k==0:pre_pitch=m.degrees(a[12])
                 if k<0 or (fixture and k==0 and st==host.ENABLING):
@@ -85,21 +100,27 @@ def run(task):
                     for joint,ratio in (('LW',1.2 if effort[2]>0 else .70),('RW',1.0 if effort[5]>0 else 1.06)):
                         idx=p.joint(joint).dofadr[0]
                         p.dof_frictionloss[idx]=.09+(.28*ratio-.09)*m.exp(-(d.qvel[idx]/.24)**2)
-                cap=plant.available_torque(caps,np.array(a[6:12]),effort)
-                d.ctrl[:]=np.clip(effort,-cap,cap)/p.actuator_gear[:,0]
+                demand=effort
+                if surge and upright_ms is not None and 0<=k*2-upright_ms<80:
+                    demand=effort.copy()
+                    demand[[2,5]]+=surge
+                cap=plant.available_torque(caps,np.array(a[6:12]),demand)
+                d.ctrl[:]=np.clip(demand,-cap,cap)/p.actuator_gear[:,0]
                 for _ in range(4):
                     mj.mj_step(p,d)
                     if k<=105:initial.sample(d)
                     else:stops.sample(d)
             ok=(st==host.HOLD and RISING in seq and not lib.read_tolerant() and
                 abs(a[12])<.07 and abs(a[13])<.07 and abs(d.qvel[0])<.10 and not stops.hits and rate<500*host.DEG and len(tail)==250 and np.ptp(tail)<.020)
-            return dict(version=dll.parent.parent.name,profile=profile,side=sign,length=l,drag=drag,mu=mu,com=com,settle=settle,ok=int(ok),
+            return dict(surge=surge,version=dll.parent.parent.name,profile=profile,side=sign,length=l,drag=drag,mu=mu,com=com,settle=settle,ok=int(ok),
                 fixture_deg=round(m.degrees(fixture[0]),1) if fixture else '',initial_deg=round(pre_pitch,2),lift_ms=first_lift,clearance=round(gapmax*1000,1),spin=round(rollout,3),
                 seq='-'.join(str(i) for i in seq),end=k,reason=lib.status_text().decode(),
                 tol=lib.read_tolerant(),pitch=round(m.degrees(a[12]),2),roll=round(m.degrees(roll),2),
                 opposite=round(m.degrees(tip),2),travel=round(travel,3),wheel=round(omega,1),
                 peak=round(peak,3),tail_mm=round(np.ptp(tail)*1000,2) if tail else None,
-                pitch_rate=round(m.degrees(rate),2),first210ms=initial.ms,stops=stops.ms,hold_ms=2*handoff)
+                pitch_rate=round(m.degrees(rate),2),first210ms=initial.ms,stops=stops.ms,hold_ms=2*handoff,
+                upright_ms=upright_ms,near_rate=round(near_rate,3),near_speed=round(near_speed,3),
+                end_wheel=round((a[8]+a[11])*.5,3),end_wy=round(a[15],3))
         finally:ctx.unload()
 
 # Passive roller friction, hip friction/damping, wheel torque response,

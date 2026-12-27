@@ -1,0 +1,14 @@
+case,result
+rolling,HOLD then OFF
+break,HOLD then OFF
+rear,RISE_TIMEOUT
+split,RISE_TIMEOUT
+reverse,RISE_TIMEOUT
+fast,RISE_TIMEOUT
+hip,RISE_TIMEOUT
+extended,RISE_TIMEOUT
+lean,RISE_TIMEOUT
+low,CH6
+link,SBUS
+drive,CAN
+stick,RISE_STICK

@@ -1,0 +1,9 @@
+FULL_FUNCTION_DEMO R33 | offline build | not flashed
+Keil full rebuild: 0 errors, 0 warnings
+26 files match User and 26 baseline files match R32_Build/R32_User
+Changed: attitude_filter.h, balance.c, main.c, self_right.h, stand.c, stand.h
+HEX file bytes: 278467
+Intel HEX records: 6191, checksums verified, unique EOF
+Flash image: 98984 bytes, 0x08000000..0x080182a7
+MSP 0x240165a8, reset vector 0x080003a1
+SHA-256: dc0649d1d1f640a25e1f6e811fa752ca00ec0f861607389ccc0d6ef0be7a44ad

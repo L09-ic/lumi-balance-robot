@@ -1,0 +1,10 @@
+FULL_FUNCTION_DEMO R30 | offline build | not flashed
+Keil full rebuild: 0 errors, 0 warnings
+26 files match User and 26 baseline files match R29_Build/R29_User
+Changed: balance.c, main.c, stand.c, stand.h
+HEX file bytes: 272715
+Intel HEX records: 6063, checksums verified, unique EOF
+Flash image: 96940 bytes, 0x08000000..0x08017aab
+MSP 0x24016570, reset vector 0x080003a1
+SHA-256: 96b30260cdc240d7b08a0d29a035e1e1f3462ec2f3995c2495c01b75b0d6cf2a
+Debugger: R28 .uvoptx preserved byte-for-byte except R30_User source paths, CMSIS_AGDI, nTsel=2, DbgClock=10000000. DebugConfig matches R28 and R29.

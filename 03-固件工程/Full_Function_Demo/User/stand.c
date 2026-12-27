@@ -93,7 +93,7 @@ static float peak(float old,float value)
 static int hold_relaxed(void)
 {
 #if FULL_HOLD_NO_AUTO_STOP
-    return state==HOLD;
+    return state==HOLD && !bal.jump.phase;
 #else
     return 0;
 #endif
@@ -139,9 +139,12 @@ static uint32_t retry_at;
 static struct {
     char why[32];
     uint32_t at;
-    unsigned ticks, contact;
+    unsigned ticks, contact, handoff, phase, prep_bad;
+    uint32_t hold_ms;
     Sample s;
 } last_stop;
+/* 0 normal arm / no handoff, 1 quiet, 2 rolling. Snapshot on fault. */
+static unsigned rise_handoff;
 
 #ifdef FIXED_R10
 /* Last 10 seconds, retained across CH6 low until the next HOLD.
@@ -380,6 +383,125 @@ static SwitchPos read_switch(void)
     return RC_MIDDLE;
 }
 
+/* CH5 is a one-shot request, never an alternate arming path. */
+static uint32_t jump_next;
+static unsigned jump_count;
+static const char *jump_reason="LOW";
+/* Preserve the last squat result across CH5 low, including attempts
+   that never reached PUSH and have no new takeoff record. */
+static const char *prep_result="NONE";
+/* Preserve the last impulse even after CH6 low or a protective stop.
+   The last pre-contact pitch is an estimate, not a contact measurement. */
+static struct {
+    const char *cut;
+    unsigned push, tuck, reach, min_mv, stage;
+    float pitch, rate, peak_pitch, dl;
+} jump_last;
+
+static void jump_trace(unsigned before)
+{
+    const Jump *j=&bal.jump;
+    if (j->phase==J_PUSH && before!=J_PUSH) {
+        memset(&jump_last,0,sizeof(jump_last));
+        jump_last.min_mv=Battery_GetVoltage_mV();
+        jump_last.cut="ACTIVE";
+    }
+    if (j->phase==J_PUSH || before==J_PUSH) {
+        unsigned mv=Battery_GetVoltage_mV();
+        if (mv<jump_last.min_mv) jump_last.min_mv=mv;
+        if (j->phase==J_PUSH) jump_last.push=j->ticks;
+        else {
+            jump_last.cut=j->cut;
+            jump_last.dl=j->last;
+        }
+    }
+    if (j->phase>=J_PUSH && j->phase<=J_LAND) jump_last.stage=j->phase;
+    if (j->phase>=J_PUSH && j->phase<=J_REACH) {
+        jump_last.pitch=sample.imu.pitch;
+        jump_last.rate=sample.imu.wy;
+        if (fabsf(sample.imu.pitch)>fabsf(jump_last.peak_pitch))
+            jump_last.peak_pitch=sample.imu.pitch;
+        if (j->phase==J_TUCK) jump_last.tuck=j->ticks+1U;
+        if (j->phase==J_REACH) jump_last.reach=j->ticks+1U;
+    }
+}
+
+static int jump_power(uint32_t now, unsigned age)
+{
+    unsigned i;
+    if (!Battery_IsValid() || Battery_GetVoltage_mV()<21600U) return 0;
+    for (i=0;i<N;i++)
+        if (now-driver[i].tick>age || driver[i].temp>=60) return 0;
+    return 1;
+}
+
+static int jump_gate(uint32_t now,const MotionState *m)
+{
+    Jump *j=&bal.jump;
+    int squat=j->phase==J_SQUAT;
+    float wy=fabsf(sample.imu.wy), wx=fabsf(sample.imu.wx);
+    float az=fabsf(imu_diag.acc[2]-1.f);
+    float error=fabsf(bal.speed-m->cmd.speed);
+    if (HAL_GetTick()-rc_frame.tick>30U) { jump_reason="RC_AGE"; return 0; }
+    if (!jump_power(now,squat ? 4U : 3U)) { jump_reason="POWER_FB"; return 0; }
+    if (elapsed<900U || bal.drop_ticks || bal.impact || bal.blocked || bal.catch_ticks ||
+        !(fabsf(sample.imu.pitch)<.10f && fabsf(sample.imu.roll)<.070f &&
+          wy<(squat ? 1.f : .60f) && wx<(squat ? .90f : .55f) &&
+          fabsf(sample.imu.wz)<(squat ? 1.20f : .40f) &&
+          az<(squat ? 1.85f : .4f))) {
+        jump_reason="POSE"; return 0;
+    }
+    if (!(fabsf(m->stick_speed)<=.85f && fabsf(m->cmd.speed)<=.85f &&
+          fabsf(bal.speed)<.95f && error<(squat ? .40f : .25f) &&
+          fabsf(m->cmd.turn)<.035f && fabsf(m->target_turn)<.035f &&
+          fabsf(m->cmd.leg-.150f)<.010f && fabsf(m->cmd.leg_rate)<.002f &&
+          rc_frame.ch[2]>=932U && rc_frame.ch[2]<=1052U &&
+          rc_frame.ch[3]>=932U && rc_frame.ch[3]<=1052U)) {
+        jump_reason="STICKS"; return 0;
+    }
+    /* In squat only: a brief rate excursion may subside without a
+       complete return. Never push on it. Require a new settled dwell. */
+    if (squat && (wy>=.60f || wx>=.55f || az>=.90f || error>=.25f)) {
+        if (!j->blocked) ++j->bumps;
+        j->blocked=1;
+        if (++j->unsettled>4U) { jump_reason="UNSTABLE"; return 0; }
+    } else j->unsettled=0;
+    return 1;
+}
+
+static void jump_input(uint32_t now,const MotionState *m)
+{
+    Jump *j=&bal.jump;
+    unsigned ch=rc_frame.ch[4];
+    int high=ch>1500U && ch<1950U;
+    if (j->phase) {
+        if (j->phase==J_SQUAT && (!high || !jump_gate(now,m) ||
+            fabsf(m->stick_speed-j->request)>.14f)) {
+            j->phase=J_RETURN; j->ticks=0; j->start=.5f*(bal.length[0]+bal.length[1]);
+            if (!high || fabsf(m->stick_speed-j->request)>.14f) jump_reason="CANCEL";
+        }
+        return;
+    }
+    if (ch>=100U && ch<500U) {
+        j->high=0;
+        if (jump_count && !due(now,jump_next)) { j->low=0; jump_reason="COOL"; return; }
+        if (j->low<100U) ++j->low;
+        if (j->low==100U) jump_reason="ARMED";
+        return;
+    }
+    if (j->low<100U || ch<100U || ch>=1950U) { j->high=j->low=0; return; }
+    if (!high) { j->high=0; return; }
+    if (!j->high) j->frame=rc_frame.tick;
+    if (++j->high<15U) return;
+    j->high=j->low=0;
+    if (j->frame==rc_frame.tick) { jump_reason="RC_AGE"; return; }
+    if (!jump_gate(now,m)) return;
+    j->phase=J_SQUAT; j->ticks=j->ready=j->stable=j->blocked=j->bumps=j->unsettled=0;
+    j->start=m->cmd.leg; j->request=m->stick_speed; j->speed=m->cmd.speed;
+    j->push=j->air=j->land=0; j->ff=j->launch=j->last=j->past=0.f;
+    jump_reason="SQUAT";
+}
+
 static void new_run(void)
 {
     refusal.why=NULL;
@@ -421,7 +543,18 @@ static void stop(const char *why, uint32_t now)
         last_stop.s=sample;
         last_stop.ticks=rise.ticks+rise.waiting;
         last_stop.contact=rise.contact_ticks;
+        last_stop.handoff=rise_handoff;
+        last_stop.phase=bal.jump.phase;
+        last_stop.prep_bad=bal.jump.bumps;
+        last_stop.hold_ms=state==HOLD ? now-started : 0U;
     }
+    if (bal.jump.phase==J_SQUAT) prep_result=normal_exit ? "CH6" : "TRIP";
+    if (bal.jump.phase>=J_PUSH && bal.jump.phase<=J_LAND) {
+        jump_reason=normal_exit ? "CH6":"TRIP";
+        if (bal.jump.phase==J_PUSH) jump_last.cut="TRIP";
+    }
+    memset(&bal.jump,0,sizeof(bal.jump));
+    imu_diag.jumping=0;
     soft_trip=(state==ENABLING)&&!rise.active&&!kill&&arm_switch==RC_HIGH;
     memset(&rise,0,sizeof(rise));
     if (!soft_trip) attempting=0;
@@ -684,6 +817,18 @@ static void aux_telemetry(uint32_t now)
         bal.curb ? 2+(int)bal.curb : bal.wheel_block+2*bal.body_hit);
     log_write(buf);
 
+    snprintf(buf,sizeof(buf),
+        "[R33_JUMP] ch5=%u phase=%u why=%s count=%u push_ms=%u tuck_ms=%u reach_ms=%u prep_bad=%u ready=%u last_prep=%s\r\n",
+        (unsigned)(rc_ok?rc_frame.ch[4]:0),bal.jump.phase,jump_reason,jump_count,
+        2U*jump_last.push,2U*jump_last.tuck,2U*jump_last.reach,bal.jump.bumps,bal.jump.ready,prep_result);
+    log_write(buf);
+    snprintf(buf,sizeof(buf),
+        "[R33_TAKEOFF] n=%u cut=%s stage=%u min_mv=%u dl_mm_s=%d pkP10=%d preP10=%d preWy100=%d\r\n",
+        jump_count,jump_last.cut ? jump_last.cut:"NONE",jump_last.stage,jump_last.min_mv,
+        (int)(jump_last.dl*1000.f),(int)(jump_last.peak_pitch*(10.f/DEG)),
+        (int)(jump_last.pitch*(10.f/DEG)),(int)(jump_last.rate*100.f));
+    log_write(buf);
+
     /* R21: correlate parking reference, raw sticks, wheel odometry,
        measured yaw rate and feedback validity in one timestamped record.
        req is the capped request, not a claim that the driver accepted it.
@@ -691,7 +836,7 @@ static void aux_telemetry(uint32_t now)
 #if defined(FIXED_R11) && !defined(FIXED_HOST)
     if (state==READY && arm_switch==RC_LOW && rise.parked_low) {
         snprintf(buf,sizeof(buf),
-            "[R28_GATE] ms=%lu why=%s low_ms=%u gap_valid=%d gap10=%d,%d "
+            "[R33_GATE] ms=%lu why=%s low_ms=%u gap_valid=%d gap10=%d,%d "
             "ch2=%u ch3=%u ch4=%u gyro100=%d,%d,%d qd100=%d,%d,%d,%d\r\n",
             (unsigned long)now,reason,2U*rise.low_ticks,rest_valid,
             rest_valid?(int)(rest_gap[0]*10000.f):0,rest_valid?(int)(rest_gap[1]*10000.f):0,
@@ -704,17 +849,18 @@ static void aux_telemetry(uint32_t now)
     if (!hot && last_stop.why[0]) {
         const Sample *s=&last_stop.s;
         snprintf(buf,sizeof(buf),
-            "[R28_LAST] ms=%lu why=%s rise_ms=%u contact_ms=%u P10=%d R10=%d wy100=%d "
-            "q10=%d,%d,%d,%d w100=%d,%d off=%u\r\n",
+            "[R33_LAST] ms=%lu why=%s rise_ms=%u contact_ms=%u P10=%d R10=%d wy100=%d "
+            "q10=%d,%d,%d,%d w100=%d,%d off=%u handoff=%u hold_ms=%lu phase=%u prep_bad=%u\r\n",
             (unsigned long)last_stop.at,last_stop.why,2U*last_stop.ticks,2U*last_stop.contact,
             (int)(s->imu.pitch*(10.f/DEG)),(int)(s->imu.roll*(10.f/DEG)),(int)(100.f*s->imu.wy),
             (int)(s->pos[LA]*(10.f/DEG)),(int)(s->pos[LE]*(10.f/DEG)),
             (int)(s->pos[RA]*(10.f/DEG)),(int)(s->pos[RE]*(10.f/DEG)),
-            (int)(100.f*s->vel[LW]),(int)(100.f*s->vel[RW]),off_mask);
+            (int)(100.f*s->vel[LW]),(int)(100.f*s->vel[RW]),off_mask,
+            last_stop.handoff,(unsigned long)last_stop.hold_ms,last_stop.phase,last_stop.prep_bad);
         log_write(buf);
     }
     snprintf(buf,sizeof(buf),
-        "[R28] ms=%lu rc=%d ch2=%u ch4=%u v=%d w=%d x=%d ref=%d trim=%d comp=%d "
+        "[R33] ms=%lu rc=%d ch2=%u ch4=%u v=%d w=%d x=%d ref=%d trim=%d comp=%d "
         "active=%d anchor=%d park=%u catch=%u imu=%u tol=%u why=%s "
         "req=%d,%d,%d,%d,%d,%d tqraw=%u,%u,%u,%u,%u,%u age=%lu,%lu,%lu,%lu,%lu,%lu\r\n",
         (unsigned long)now,rc_ok,(unsigned)(rc_ok?rc_frame.ch[1]:0),
@@ -834,6 +980,8 @@ static void step(uint32_t now)
     imu_diag.balancing=(state==HOLD || state==RISING);
     /* Previous solved wheel speed, filtered over 80 ms for dV/dt.
        Keep tracking the filter at rest so launch has no derivative kick. */
+    imu_diag.squatting=state==HOLD && bal.jump.phase==J_SQUAT;
+    imu_diag.jumping=state==HOLD && bal.jump.phase>=J_PUSH && bal.jump.phase<=J_LAND;
     imu_diag.rising=state==RISING;
     imu_diag.rear_fold=state==RISING && rise.direction<0 &&
                        rise.ticks>=210U && rise.ticks<=285U;
@@ -895,6 +1043,7 @@ static void step(uint32_t now)
             }
             new_run();
             rise.active=request;
+            rise_handoff=0;
             rise.contact_ticks=0;
             attempting=!request;
             indicator=LED_WAIT;
@@ -936,7 +1085,7 @@ static void step(uint32_t now)
         fault=rise_control(now);
         if (fault) { stop(fault,now); return; }
         if (kill) { stop("STOP",now); return; }
-        if (rise.upright<25U) {
+        if (rise.upright<25U && rise.rolling<50U) {
             if (!motor_command(torque,1.f,1,MOTOR_RIGHTING)) stop("RISE_TX",now);
             return;
         }
@@ -962,6 +1111,7 @@ static void step(uint32_t now)
 #endif
         /* Hips are already carrying weight after self-righting. */
         cycles=rise.active ? 10U : 0U;
+        if (rise.active) rise_handoff=rise.upright>=25U ? 1U : 2U;
         memset(&rise,0,sizeof(rise));
         started=now; state=HOLD; indicator=LED_HOLD; reason="STAND";
         attempting=0;
@@ -992,7 +1142,7 @@ static void step(uint32_t now)
         }
     }
 #ifdef FIXED_R11
-    if (cycles>=10) {
+    if (cycles>=10 && !bal.jump.phase) {
         const char *missing=wheel_response(&sample,torque);
         if (missing) {
             if (hold_relaxed()) hold_tolerate(missing);
@@ -1001,8 +1151,34 @@ static void step(uint32_t now)
     }
 #endif
     {
+        unsigned before=bal.jump.phase;
         MotionState next=motion;
+        if (before && before!=J_RETURN) {
+            unsigned k;
+            /* Squat can absorb one late feedback interval. Never use
+               it to start a pulse. All dynamic stages retain 3 ms. */
+            bal.jump.blocked=0;
+            for (k=0;k<N;k++) {
+                uint32_t age=now-driver[k].tick;
+                if (age<=3U) continue;
+                if (before!=J_SQUAT || age>4U) { stop("JUMP_FB",now); return; }
+                bal.jump.blocked=1;
+            }
+            if (before==J_SQUAT && (imu_diag.gyro_only || fabsf(imu_diag.acc[2]-1.f)>=.90f))
+                bal.jump.blocked=1;
+            if (bal.jump.blocked) ++bal.jump.bumps;
+        }
         if (cycles) motion_update(&next,&rc_frame,rc_ok,1,DT);
+        jump_input(now,&next);
+        bal.jump.abort_push=before==J_PUSH && !jump_power(now,3U);
+        if (bal.jump.phase && bal.jump.phase!=J_RETURN &&
+            !(before==J_LAND && bal.jump.ticks>=65U)) {
+            next.cmd.speed=bal.jump.speed;
+            next.cmd.turn=next.cmd.leg_rate=0.f;
+            next.cmd.leg=motion.cmd.leg;
+            next.leg_setpoint=next.cmd.leg;
+            next.accel=0.f;
+        }
         /* Discard the old forward demand when pinned. A new stick command
            away from the obstacle remains available without a timer. */
         bal.stick_speed=next.stick_speed;
@@ -1020,14 +1196,26 @@ static void step(uint32_t now)
             if (hold_relaxed()) { hold_measurement_fault("LEGS"); return; }
             stop_at_limit("LIMIT",now); return;
         }
+        if (before || bal.jump.phase) jump_trace(before);
+        if (bal.jump.phase==J_PUSH && before!=J_PUSH) {
+            ++jump_count; jump_next=now+3000U; jump_reason="PUSH";
+        }
+        if (before==J_SQUAT && bal.jump.phase==J_RETURN && !strcmp(jump_reason,"SQUAT"))
+            jump_reason="SETTLE";
+        if (before==J_SQUAT && bal.jump.phase!=J_SQUAT) prep_result=jump_reason;
+        if (before==J_LAND && !bal.jump.phase) jump_reason=bal.jump.air ? "END":"NO_LIFT";
         next.cmd.speed=bal.speed_cmd;
         motion=next;
     }
 #ifdef FIXED_R27
-    fixed_assist(&bal,&sample,torque);
+    if (bal.jump.phase==J_SQUAT)
+        bal.jump.ff+=.08f*(.5f*(torque[LW]+torque[RW])-bal.jump.ff);
+    if (bal.jump.phase<J_PUSH || bal.jump.phase>J_REACH) {
+        fixed_assist(&bal,&sample,torque);
 #ifdef FIXED_R31
-    fixed_sync(&bal,&sample,torque);
+        fixed_sync(&bal,&sample,torque);
 #endif
+    }
 #else
 #if defined(FIXED_R13) || defined(FIXED_R14) || defined(FIXED_R15) || defined(FIXED_R16) || defined(FIXED_R17)
     {
@@ -1116,14 +1304,16 @@ static void step(uint32_t now)
         /* A failed send can still have updated one side. */
         if (wheel_recovery(&bal) || drop_joint_boost(&bal)) recovery_sent=1;
         if (!motor_command(torque,ramp,wheel_recovery(&bal),
+                           bal.jump.phase==J_PUSH ? MOTOR_JUMP :
+                           bal.jump.phase ? JUMP_RECOVER :
                            bal.stair_load ? (MOTOR_STAIRS | (int)bal.stair_load) : drop_joint_boost(&bal))) {
             if (hold_relaxed()) { hold_tolerate("TX"); return; }
             stop("TX",now); return;
         }
 #ifdef FIXED_R10
-        recovery_sent=wheel_recovery(&bal) || drop_joint_boost(&bal);
+        recovery_sent=bal.jump.phase || wheel_recovery(&bal) || drop_joint_boost(&bal);
         fixed_sent(&bal,torque,ramp,clipped);
-        motion_observe(&motion,&bal,&sample,torque);
+        if (!bal.jump.phase) motion_observe(&motion,&bal,&sample,torque);
         record_motion(ramp);
 #endif
         if (cycles<10) cycles++;
@@ -1177,7 +1367,7 @@ void stand_boot(void)
     lights_show(LED_WAIT,RC_LOST,HAL_GetTick());
     printf("FULL: hold still ~0.2 s for %u-sample IMU cal. CH%d LOW=ready, HIGH=run, LOW=stop.\r\n",
            (unsigned)CAL_FAST_SAMPLES,ARM_CHANNEL);
-    printf("FULL MOTION: CH2 speed +-3.0 m/s, CH4 turn 1.35->0.66 rad/s, CH3 incremental leg 150 default (105..200; moving 120..185), CH9 VRA LED.\r\n");
+    printf("FULL MOTION: CH2 speed +-3.0 m/s, CH4 turn 5.00->0.66 rad/s, CH3 incremental leg 150 default (105..200; moving 120..185), CH5 LOW-HIGH jump, CH9 VRA LED.\r\n");
 #ifdef FIXED_HOST
     (void)count;
 #endif

@@ -1,0 +1,238 @@
+--- a/User/balance.c
++++ b/User/balance.c
+@@ -375,8 +375,9 @@
+                residual thrust in the motor and CAN pipeline. */
+             float lead=dl-j->past>.325f && r[i].dl>1.50f ? .035f : .024f;
+             if (!j->cut && r[i].l+lead*fmaxf(0.f,r[i].dl)>.180f) j->cut="STROKE";
+-            if (!j->cut && (s->pos[3*i]+.024f*s->vel[3*i]<34.f*DEG ||
+-               -s->pos[3*i+1]-.024f*s->vel[3*i+1]<34.f*DEG)) j->cut="ANGLE";
++            /* Allow for asymmetric branch travel during motor rundown. */
++            if (!j->cut && (s->pos[3*i]+.025f*s->vel[3*i]<36.f*DEG ||
++               -s->pos[3*i+1]-.025f*s->vel[3*i+1]<36.f*DEG)) j->cut="ANGLE";
+         }
+         j->past=j->last; j->last=dl;
+         if (j->cut) {
+@@ -385,7 +386,8 @@
+         }
+     }
+     if (j->phase==J_TUCK) {
+-        *target=.113f+limit(.082f*fabsf(s->imu.pitch),.014f); *rate=0.f;
++        /* Leave more room for the shorter side of a tilted linkage. */
++        *target=.113f+limit(.16f*fabsf(s->imu.pitch),.016f); *rate=0.f;
+         /* Use the highest extension rate while still unloading the tires
+            to place the tuck near the apex. Bound both flight windows. */
+         if (j->ticks<15U && dl>j->launch) j->launch=dl;
+@@ -393,7 +395,7 @@
+         if (j->ticks>=j->air) { j->phase=J_REACH; j->ticks=0; }
+     }
+     if (j->phase==J_REACH) {
+-        jump_ramp(.113f+limit(.082f*fabsf(s->imu.pitch),.014f),.161f,j->ticks,46U,target,rate);
++        jump_ramp(.113f+limit(.16f*fabsf(s->imu.pitch),.016f),.161f,j->ticks,46U,target,rate);
+         if ((j->ticks>18U && (b->vertical_g>2.25f || dl<-.70f)) || j->ticks>=115U) {
+             j->land=j->ticks; j->phase=J_LAND; j->ticks=0;
+         }
+@@ -537,10 +539,17 @@
+ #ifdef FULL_DEMO
+     if (b->jump.phase>=J_PUSH && b->jump.phase<=J_REACH) {
+         /* Keep updating encoder history, but do not count free wheel
+-           rotation as translation. Resume measured speed at touchdown. */
++           rotation as translation. */
+         b->jump.travel+=b->jump.entry*DT;
+         b->path=b->jump.travel;
+         b->speed=b->jump.entry;
++    } else if (b->jump.phase==J_LAND && b->jump.ticks<30U && b->jump.air) {
++        /* The pitch correction spins the free wheels. Restore encoder
++           weight over 60 ms as the tires load during compression. */
++        float w=b->jump.ticks/30.f;
++        b->speed=b->jump.entry+w*(b->speed-b->jump.entry);
++        b->jump.travel+=b->speed*DT;
++        b->path=b->jump.travel+w*(b->path-b->jump.travel);
+     }
+ #endif
+ #else
+@@ -908,7 +917,7 @@
+                 force+=fmaxf(0.f,b->jump.launch-2.2f)*22.f;
+             /* Dampen pitch as the legs re-centre during compression. */
+             if (phase==J_LAND && b->jump.ticks<100U)
+-                hp+=.25f*a->wy-3.f*r[i].angle;
++                hp+=.25f*a->wy-5.0f*r[i].angle-.08f*r[i].db;
+             if (phase>=J_PUSH && phase<=J_REACH) {
+                 float pitch=a->pitch-b->jump.axis;
+                 hp=-3.5f*b->tilt[i]-.42f*(r[i].db+a->wy)+8.f*a->pitch+.8f*a->wy;
+@@ -947,7 +956,12 @@
+             float err=b->jump.entry-.068f*(s->vel[n+2]+r[i].housing+a->wy);
+             float ff=fabsf(b->jump.speed)>.10f ? b->jump.ff:0.f;
+             if (b->jump.phase==J_PUSH) ff+=5.f*r[i].angle;
+-            out[n+2]=limit(ff+.55f*a->wy+9.f*a->pitch+.17f*err,.54f);
++            /* Keep the launch law. Once thrust ends, use the wheel
++               reaction torque for pitch while retaining speed matching. */
++            if (b->jump.phase!=J_PUSH)
++                ff+=limit(.50f*a->wy+8.f*a->pitch,.45f);
++            out[n+2]=limit(ff+.55f*a->wy+9.f*a->pitch+.17f*err,
++                           b->jump.phase==J_PUSH ? .54f : WHEEL_CAP);
+         }
+         /* Correct free-running tire speed toward entry speed. */
+         if (b->flight_ticks && !b->diagonal && b->vertical_g<.55f && r[i].dl>-.4f) {
+--- a/User/main.c
++++ b/User/main.c
+@@ -76,7 +76,7 @@
+     MX_FDCAN2_Init();
+ 
+     SBUS_Start();
+-    printf("\r\nFULL_FUNCTION_DEMO R30 | CH5 jump | R41 balance + motion + ToF | FreeRTOS | CH6 arm | DMA %p\r\n",
++    printf("\r\nFULL_FUNCTION_DEMO R31 | CH5 jump | R41 balance + motion + ToF | FreeRTOS | CH6 arm | DMA %p\r\n",
+            SBUS_GetRxBuffer());
+     printf("TOF: front=UART7/PE7 rear=USART10/PE2 115200 8N1; warning in all states except TRIPPED/STOP\r\n");
+     if ((uint32_t)SBUS_GetRxBuffer() < 0x24000000U ||
+--- a/User/self_right.h
++++ b/User/self_right.h
+@@ -4,7 +4,7 @@
+ /* Private to stand.c. All times are 2 ms control ticks except wall-clock
+    deadlines. A low switch qualifies a single attempt, never a high retry. */
+ typedef struct {
+-    unsigned low_ticks, ticks, upright, contact_ticks, waiting, ready;
++    unsigned low_ticks, ticks, upright, rolling, contact_ticks, waiting, ready;
+     uint32_t low_at, contact_at;
+     int direction, active, lifted, parked_low;
+     float rate, speed, initial[N];
+@@ -94,7 +94,7 @@
+ static const char *rise_control(uint32_t now)
+ {
+     const Attitude *a=&sample.imu;
+-    int n,quiet=1,aligned=1;
++    int n,quiet=1,aligned=1,slow=1;
+     float mean=.5f*(sample.vel[LW]+sample.vel[RW]);
+     float wheel, ramp, push, fold, posture;
+     float lean=rise.direction*a->pitch;
+@@ -130,6 +130,7 @@
+         float w=sample.vel[n+2];
+         if (!(fabsf(w)<34.f)) return "RISE_WHEEL";
+         if (fabsf(w)>3.f) quiet=0;
++        if (!(fabsf(w)<5.f)) slow=0;
+         for (j=n;j<n+2;j++) {
+             float sign=j==n ? 1.f : -1.f;
+             float q=sign*sample.pos[j], dq=sign*sample.vel[j];
+@@ -142,7 +143,8 @@
+             if (k>=200U && !(q>27.5f*DEG && q<83.5f*DEG)) return "RISE_TRAVEL";
+             if (k>=190U && k<=200U &&
+                 (fabsf(q-target)>8*DEG || fabsf(dq)>1.7f)) aligned=0;
+-            if (fabsf(dq)>1.5f) quiet=0;
++            if (fabsf(dq)>1.5f) quiet=slow=0;
++            if (q<56*DEG || q>75*DEG) slow=0;
+             /* Extra torque is only available in the direction away from
+                the upper stop, using a 28 ms travel prediction. */
+             if (k>=200U && q>60*DEG && margin>0.f) {
+@@ -175,6 +177,16 @@
+         fabsf(a->wy)<.45f && fabsf(a->wx)<.55f && fabsf(a->wz)<.55f)
+         ++rise.upright;
+     else rise.upright=0;
++    /* Forward rise: a small static load offset may keep BOTH wheels
++       rolling even after the chassis has settled. Require 100 ms of
++       coherent motion and low body rates before passing to balance.
++       Keep the normal startup pose check and the original deadline. */
++    if (rise.direction>0 && k>=930U && rise.lifted && slow &&
++        sample.vel[LW]*sample.vel[RW]>0.f && fabsf(sample.vel[LW]-sample.vel[RW])<1.5f &&
++        fabsf(a->pitch)<8*DEG && fabsf(a->roll)<4*DEG &&
++        fabsf(a->wy)<.25f && fabsf(a->wx)<.35f && fabsf(a->wz)<.35f)
++        ++rise.rolling;
++    else rise.rolling=0;
+     return NULL;
+ }
+ #endif
+--- a/User/stand.c
++++ b/User/stand.c
+@@ -139,9 +139,12 @@
+ static struct {
+     char why[32];
+     uint32_t at;
+-    unsigned ticks, contact;
++    unsigned ticks, contact, handoff;
++    uint32_t hold_ms;
+     Sample s;
+ } last_stop;
++/* 0 normal arm / no handoff, 1 quiet, 2 rolling. Snapshot on fault. */
++static unsigned rise_handoff;
+ 
+ #ifdef FIXED_R10
+ /* Last 10 seconds, retained across CH6 low until the next HOLD.
+@@ -525,6 +528,8 @@
+         last_stop.s=sample;
+         last_stop.ticks=rise.ticks+rise.waiting;
+         last_stop.contact=rise.contact_ticks;
++        last_stop.handoff=rise_handoff;
++        last_stop.hold_ms=state==HOLD ? now-started : 0U;
+     }
+     if (bal.jump.phase>=J_PUSH && bal.jump.phase<=J_LAND) {
+         jump_reason=normal_exit ? "CH6":"TRIP";
+@@ -795,12 +800,12 @@
+     log_write(buf);
+ 
+     snprintf(buf,sizeof(buf),
+-        "[R30_JUMP] ch5=%u phase=%u why=%s count=%u push_ms=%u tuck_ms=%u reach_ms=%u\r\n",
++        "[R31_JUMP] ch5=%u phase=%u why=%s count=%u push_ms=%u tuck_ms=%u reach_ms=%u\r\n",
+         (unsigned)(rc_ok?rc_frame.ch[4]:0),bal.jump.phase,jump_reason,jump_count,
+         2U*jump_last.push,2U*jump_last.tuck,2U*jump_last.reach);
+     log_write(buf);
+     snprintf(buf,sizeof(buf),
+-        "[R30_TAKEOFF] n=%u cut=%s stage=%u min_mv=%u dl_mm_s=%d pkP10=%d preP10=%d preWy100=%d\r\n",
++        "[R31_TAKEOFF] n=%u cut=%s stage=%u min_mv=%u dl_mm_s=%d pkP10=%d preP10=%d preWy100=%d\r\n",
+         jump_count,jump_last.cut ? jump_last.cut:"NONE",jump_last.stage,jump_last.min_mv,
+         (int)(jump_last.dl*1000.f),(int)(jump_last.peak_pitch*(10.f/DEG)),
+         (int)(jump_last.pitch*(10.f/DEG)),(int)(jump_last.rate*100.f));
+@@ -813,7 +818,7 @@
+ #if defined(FIXED_R11) && !defined(FIXED_HOST)
+     if (state==READY && arm_switch==RC_LOW && rise.parked_low) {
+         snprintf(buf,sizeof(buf),
+-            "[R30_GATE] ms=%lu why=%s low_ms=%u gap_valid=%d gap10=%d,%d "
++            "[R31_GATE] ms=%lu why=%s low_ms=%u gap_valid=%d gap10=%d,%d "
+             "ch2=%u ch3=%u ch4=%u gyro100=%d,%d,%d qd100=%d,%d,%d,%d\r\n",
+             (unsigned long)now,reason,2U*rise.low_ticks,rest_valid,
+             rest_valid?(int)(rest_gap[0]*10000.f):0,rest_valid?(int)(rest_gap[1]*10000.f):0,
+@@ -826,17 +831,18 @@
+     if (!hot && last_stop.why[0]) {
+         const Sample *s=&last_stop.s;
+         snprintf(buf,sizeof(buf),
+-            "[R30_LAST] ms=%lu why=%s rise_ms=%u contact_ms=%u P10=%d R10=%d wy100=%d "
+-            "q10=%d,%d,%d,%d w100=%d,%d off=%u\r\n",
++            "[R31_LAST] ms=%lu why=%s rise_ms=%u contact_ms=%u P10=%d R10=%d wy100=%d "
++            "q10=%d,%d,%d,%d w100=%d,%d off=%u handoff=%u hold_ms=%lu\r\n",
+             (unsigned long)last_stop.at,last_stop.why,2U*last_stop.ticks,2U*last_stop.contact,
+             (int)(s->imu.pitch*(10.f/DEG)),(int)(s->imu.roll*(10.f/DEG)),(int)(100.f*s->imu.wy),
+             (int)(s->pos[LA]*(10.f/DEG)),(int)(s->pos[LE]*(10.f/DEG)),
+             (int)(s->pos[RA]*(10.f/DEG)),(int)(s->pos[RE]*(10.f/DEG)),
+-            (int)(100.f*s->vel[LW]),(int)(100.f*s->vel[RW]),off_mask);
++            (int)(100.f*s->vel[LW]),(int)(100.f*s->vel[RW]),off_mask,
++            last_stop.handoff,(unsigned long)last_stop.hold_ms);
+         log_write(buf);
+     }
+     snprintf(buf,sizeof(buf),
+-        "[R30] ms=%lu rc=%d ch2=%u ch4=%u v=%d w=%d x=%d ref=%d trim=%d comp=%d "
++        "[R31] ms=%lu rc=%d ch2=%u ch4=%u v=%d w=%d x=%d ref=%d trim=%d comp=%d "
+         "active=%d anchor=%d park=%u catch=%u imu=%u tol=%u why=%s "
+         "req=%d,%d,%d,%d,%d,%d tqraw=%u,%u,%u,%u,%u,%u age=%lu,%lu,%lu,%lu,%lu,%lu\r\n",
+         (unsigned long)now,rc_ok,(unsigned)(rc_ok?rc_frame.ch[1]:0),
+@@ -1018,6 +1024,7 @@
+             }
+             new_run();
+             rise.active=request;
++            rise_handoff=0;
+             rise.contact_ticks=0;
+             attempting=!request;
+             indicator=LED_WAIT;
+@@ -1059,7 +1066,7 @@
+         fault=rise_control(now);
+         if (fault) { stop(fault,now); return; }
+         if (kill) { stop("STOP",now); return; }
+-        if (rise.upright<25U) {
++        if (rise.upright<25U && rise.rolling<50U) {
+             if (!motor_command(torque,1.f,1,MOTOR_RIGHTING)) stop("RISE_TX",now);
+             return;
+         }
+@@ -1085,6 +1092,7 @@
+ #endif
+         /* Hips are already carrying weight after self-righting. */
+         cycles=rise.active ? 10U : 0U;
++        if (rise.active) rise_handoff=rise.upright>=25U ? 1U : 2U;
+         memset(&rise,0,sizeof(rise));
+         started=now; state=HOLD; indicator=LED_HOLD; reason="STAND";
+         attempting=0;

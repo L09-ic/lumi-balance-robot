@@ -13,6 +13,10 @@
 #define FULL_SELF_RIGHT 1
 #define FALL_CONFIRM_TICKS 40U
 #define RISE_JOINT_CAP 2.87f /* includes MIT rounding margin */
+#define MOTOR_JUMP 8
+#define JUMP_PEAK 18.f
+#define JUMP_STALL_TICKS 12U /* 24 ms including the torque ramp */
+#define JUMP_RECOVER 16
 #define MOTOR_RIGHTING 2
 #define MOTOR_STAIRS 4 /* OR with the two-bit compression mask */
 #define STAIR_JOINT_CAP 9.0f
@@ -123,6 +127,15 @@ typedef struct {
     float speed, turn, leg, leg_rate;
 } MotionCmd;
 #ifdef FULL_DEMO
+enum { J_IDLE, J_SQUAT, J_PUSH, J_TUCK, J_REACH, J_LAND, J_RETURN };
+typedef struct {
+    unsigned phase, ticks, low, high, ready, stable, blocked, bumps, unsettled, push, air, land;
+    uint32_t frame;
+    int abort_push;
+    float axis, travel;
+    const char *cut;
+    float start, request, speed, entry, ff, launch, last, past;
+} Jump;
 typedef enum { CURB_NONE, CURB_ROLLING, CURB_STEEP, CURB_LIFT } CurbMode;
 #endif
 typedef struct {
@@ -177,6 +190,7 @@ typedef struct {
     int slow_hit, blocked, wheel_block, body_hit, frontal_step;
     /* Ticks at 500 Hz. Cleared on each new HOLD. */
     unsigned catch_ticks, neutral_ticks, catch_count, park_count;
+    Jump jump;
 #endif
 } Balance;
 
@@ -260,7 +274,7 @@ typedef struct {
     float z_delta;
 #endif
 #ifdef FULL_DEMO
-    int moving, falling, stair_flight, rising, rear_fold;
+    int moving, falling, stair_flight, rising, rear_fold, jumping, squatting;
     unsigned gyro_only, shock_ticks;
     float speed, speed_lp, forward_acc;
 #endif
