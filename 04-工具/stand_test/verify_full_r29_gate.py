@@ -98,7 +98,7 @@ def check(ctx,mode,phase):
         rig.tick(600,L)
         tag={'sag':'POWER','jam':'SLOW','partial':'TIME'}[mode]
         firmware=(h.FULL_USER/'stand.c').read_text(encoding='utf-8')
-        label=next(tag for tag in ('[R33_TAKEOFF]','[R32_TAKEOFF]','[R31_TAKEOFF]','[R30_TAKEOFF]') if tag in firmware)
+        label=next(tag for tag in ('[R36_TAKEOFF]','[R35_TAKEOFF]','[R34_TAKEOFF]','[R33_TAKEOFF]','[R32_TAKEOFF]','[R31_TAKEOFF]','[R30_TAKEOFF]') if tag in firmware)
         assert any(label in line and 'cut='+tag in line for line in h.log_lines(lib)),(mode,h.log_lines(lib)[-4:])
     rig.check_host()
     return rig.status(),lib.jump_status().decode(),lib.jump_number()

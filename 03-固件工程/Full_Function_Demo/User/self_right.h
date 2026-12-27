@@ -4,7 +4,9 @@
 /* Private to stand.c. All times are 2 ms control ticks except wall-clock
    deadlines. A low switch qualifies a single attempt, never a high retry. */
 typedef struct {
-    unsigned low_ticks, ticks, upright, rolling, contact_ticks, waiting, ready;
+    int paused_motor;
+    uint32_t paused_at;
+    unsigned low_ticks, calm, ticks, upright, rolling, contact_ticks, waiting, ready;
     uint32_t low_at, contact_at;
     int direction, active, lifted, parked_low, steep;
     float rate, speed, initial[N];
@@ -27,14 +29,16 @@ static int sticks_centered(void)
    support the machine. An elevated tire has a NEGATIVE estimated gap.
    Do not use this test in HOLD or to authorize wheel push. */
 static const char *rise_wait="WAIT_STILL";
-static int rest_valid;
+static int rest_valid, rest_motor;
 static float rest_gap[2];
-static int parked_side(void)
+static int parked_check(int transient)
 {
+    float gyro=transient ? .30f : .22f;
+    float gravity=transient ? .12f : .09f;
     const Attitude *a=&sample.imu;
     float pitch=fabsf(a->pitch),near_gap,other_gap;
     int i,dir;
-    rest_valid=0;
+    rest_valid=0; rest_motor=-1;
     rise_wait="WAIT_STICK";
     if (!sticks_centered()) return 0;
     rise_wait="WAIT_PITCH";
@@ -42,13 +46,17 @@ static int parked_side(void)
     rise_wait="WAIT_ROLL";
     if (!(fabsf(a->roll)<7*DEG)) return 0;
     rise_wait="WAIT_GYRO";
-    if (!(fabsf(a->wx)<.22f && fabsf(a->wy)<.22f && fabsf(a->wz)<.22f)) return 0;
+    if (!(fabsf(a->wx)<gyro && fabsf(a->wy)<gyro && fabsf(a->wz)<gyro)) return 0;
     rise_wait="WAIT_GRAVITY";
-    if (!(fabsf(imu_diag.acc[0]+sinf(a->pitch))<.09f &&
+    if (!(fabsf(imu_diag.acc[0]+sinf(a->pitch))<gravity &&
           fabsf(imu_diag.acc[1])<.16f &&
-          fabsf(imu_diag.acc[2]-cosf(a->pitch))<.09f)) return 0;
+          fabsf(imu_diag.acc[2]-cosf(a->pitch))<gravity)) return 0;
     for (i=0;i<N;i++) {
-        if (!(fabsf(sample.vel[i])<(i%3==2 ? 2.f : .45f))) {
+        if (transient && fabsf(sample.vel[i])>=(i%3==2 ? 2.0f : .45f)) {
+            if (rest_motor>=0) return 0;
+            rest_motor=i;
+        }
+        if (!(fabsf(sample.vel[i])<(i%3==2 ? (transient?2.4f:2.f) : (transient?.56f:.45f)))) {
             rise_wait=i%3==2 ? "WAIT_WHEEL" : "WAIT_HIP";
             return 0;
         }
@@ -67,28 +75,56 @@ static int parked_side(void)
        contact fit, low roll and a valid, stationary gravity vector. */
     if (pitch>=67*DEG || other_gap<-.095f) {
         if (pitch>=67*DEG) rise_wait="WAIT_PITCH";
-        if (!(fabsf(near_gap)<=.008f && other_gap>=-.110f &&
-              fabsf(a->roll)<3*DEG && fabsf(imu_diag.acc[1])<.07f &&
+        if (!(fabsf(near_gap)<=.014f && other_gap>=-.110f &&
+              fabsf(a->roll)<4.5f*DEG && fabsf(imu_diag.acc[1])<.09f &&
               fabsf(imu_diag.acc[2]-cosf(pitch))<.045f)) return 0;
     } else if (!(fabsf(near_gap)<=.024f)) return 0;
     rise_wait="WAIT_STILL";
     return dir;
 }
 
+static int parked_side(void)
+{
+    return parked_check(0);
+}
+
 static int rise_edge(int motors, uint32_t now)
 {
     int dir=motors ? parked_side() : 0;
-    if (!dir || !rc_ok || dir!=rise.direction) rise.low_ticks=0;
+    /* Only a single small excursion under LOW can keep partial credit.
+       Never count it, light READY on it, or use it for the edge or ACK. */
+    if (!dir && motors && arm_switch==RC_LOW && rise.low_ticks>0U) {
+        const char *why=rise_wait;
+        int same=parked_check(1);
+        rise_wait=why;
+        if (same && same==rise.direction && rise.calm>=8U && rise.low_ticks>=8U) {
+            rise.paused_motor=rest_motor;
+            if (rest_motor>=0) rise.paused_at=driver[rest_motor].tick;
+            rise.low_ticks-=2U;
+            rise.calm=0;
+            return 0;
+        }
+        /* PASSIVE polls interleave registers and status. Multiple ticks
+           with the same CAN timestamp are still just one observation. */
+        if (same && same==rise.direction && !rise.calm && rest_motor>=0 &&
+            rise.paused_motor==rest_motor && driver[rest_motor].tick==rise.paused_at &&
+            now-rise.paused_at<=16U &&
+            fabsf(sample.imu.wx)<.22f && fabsf(sample.imu.wy)<.22f && fabsf(sample.imu.wz)<.22f &&
+            fabsf(imu_diag.acc[0]+sinf(sample.imu.pitch))<.09f &&
+            fabsf(imu_diag.acc[2]-cosf(sample.imu.pitch))<.09f) return 0;
+    }
+    if (!dir || !rc_ok || dir!=rise.direction) rise.low_ticks=rise.calm=0;
     rise.direction=dir;
     if (arm_switch==RC_LOW) rise.parked_low=fabsf(sample.imu.pitch)>24*DEG;
     if (arm_switch==RC_LOW && dir) {
         rise.low_at=now;
-        if (rise.low_ticks<50U) ++rise.low_ticks;
+        if (rise.calm<8U) ++rise.calm;
+        if (rise.low_ticks<49U || (rise.low_ticks==49U && rise.calm>=8U)) ++rise.low_ticks;
     } else if (arm_switch==RC_HIGH) {
         int edge=dir && rise.low_ticks>=50U && now-rise.low_at<=400U;
-        rise.low_ticks=0;
+        rise.low_ticks=rise.calm=0;
         return edge;
-    } else if (now-rise.low_at>400U) rise.low_ticks=0;
+    } else if (now-rise.low_at>400U) rise.low_ticks=rise.calm=0;
     return 0;
 }
 

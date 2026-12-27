@@ -1,0 +1,17 @@
+side,case,result
+1,edge,WAIT_GYRO
+1,early,WAIT_STILL
+1,clean,RISE_ACK
+1,gyro,WAIT_GYRO
+1,hip,WAIT_HIP
+1,gravity,WAIT_GRAVITY
+1,burst,WAIT_STILL
+1,stick,WAIT_STICK
+-1,edge,WAIT_GYRO
+-1,early,WAIT_STILL
+-1,clean,RISE_ACK
+-1,gyro,WAIT_GYRO
+-1,hip,WAIT_HIP
+-1,gravity,WAIT_GRAVITY
+-1,burst,WAIT_STILL
+-1,stick,WAIT_STICK

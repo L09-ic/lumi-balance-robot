@@ -1,0 +1,11 @@
+FULL_FUNCTION_DEMO R34 | offline build | not flashed
+Keil full rebuild, 0 errors, 0 warnings
+26 files match User. Compared with R33_Build/R33_User.
+Changed files: balance.c, main.c, self_right.h, stand.c, stand.h
+UVPROJX, UVOPTX, DebugConfig, startup and scatter match R33 after source path update
+Horco CMSIS-DAP / CMSIS_AGDI.dll / -UAny -O206 -S8 -C0 / STM32H72x-73x_1024.FLM
+HEX file bytes: 280844
+Intel HEX records: 6244, checksums verified, unique EOF
+Flash image: 99828 bytes, 0x08000000..0x080185f3
+MSP 0x240165b8, reset vector 0x080003a1
+SHA-256: e4df0e87a03b426222c17fce5455045f4297b03f111e7acda799a1936c3ed0f7

@@ -340,6 +340,16 @@ static void jump_ramp(float from,float to,unsigned tick,unsigned span,float *l,f
     *v=(to-from)*(6.f*x*(1.f-x))/(DT*span);
 }
 
+/* Reserve folded-side clearance for a swept leg. Long pulses indicate
+   delayed drive response: reduce tuck depth progressively at 36..42 ms.
+   Match the start of the reach ramp to the same reference. */
+static float jump_tuck_length(const Jump *j,const Sample *s)
+{
+    float slow=fminf(1.f,fmaxf(0.f,((float)j->push-18.f)/3.f));
+    float pose=.113f+limit(.16f*fabsf(s->imu.pitch),.016f);
+    return fmaxf(fmaxf(j->crouch+.002f,pose),.113f+.019f*slow);
+}
+
 static void jump_step(Balance *b,const Sample *s,const Leg r[2],float *target,float *rate)
 {
     Jump *j=&b->jump;
@@ -347,29 +357,38 @@ static void jump_step(Balance *b,const Sample *s,const Leg r[2],float *target,fl
     unsigned i;
     ++j->ticks;
     if (j->phase==J_SQUAT) {
-        int aligned=j->ticks>=175U && !j->blocked && fabsf(l-.111f)<.004f &&
-            fabsf(r[0].l-r[1].l)<.006f && fabsf(r[0].angle)<.08f &&
-            fabsf(r[1].angle)<.08f && fabsf(s->imu.roll)<.035f &&
-            fabsf(s->imu.pitch)<.065f && fabsf(s->imu.wy)<.32f;
+        /* A swept leg folds one hip earlier. Reserve travel before it
+           reaches the encoder guard, without changing the hard stops. */
+        float sweep=fmaxf(fabsf(r[0].angle),fabsf(r[1].angle));
+        unsigned span=175U+j->ease+(unsigned)(3300.f*fmaxf(0.f,j->start-.155f));
+        int aligned;
         float shock=fabsf(b->vertical_g-1.f);
-        jump_ramp(j->start,.111f,j->ticks,175U,target,rate);
-        if (aligned && fabsf(dl)<.045f && shock<.22f) {
+        float reserve=.111f+fminf(.010f,.16f*fmaxf(0.f,sweep-.045f));
+        if (reserve>j->crouch) j->crouch=fminf(reserve,j->crouch+.0002f);
+        aligned=j->ticks>=span && !j->blocked && fabsf(l-j->crouch)<.0055f &&
+            fabsf(r[0].l-r[1].l)<.008f && sweep<.105f && fabsf(s->imu.roll)<.045f &&
+            fabsf(s->imu.pitch)<.078f && fabsf(s->imu.wy)<.40f;
+        jump_ramp(j->start,j->crouch,j->ticks,span,target,rate);
+        if (aligned && fabsf(dl)<.060f && shock<.24f) {
             ++j->ready;
             ++j->stable;
         } else {
             /* Only small speed/acceleration ripple may keep partial
                credit. Always finish with six consecutive clean ticks. */
-            if (aligned && j->ready>2U && fabsf(dl)<.075f && shock<.40f)
+            if (aligned && j->ready>2U && fabsf(dl)<.075f && shock<.50f)
                 j->ready-=2U;
             else j->ready=0;
             j->stable=0;
         }
-        if (j->ready>=20U && j->stable>=6U) {
+        /* After an extra 120 ms allow 28 ms of uninterrupted clean
+           feedback. A blocked sample still resets both counters. */
+        if ((j->ready>=20U && j->stable>=6U) ||
+            (j->ticks>=span+60U && j->stable>=14U)) {
             j->phase=J_PUSH; j->ticks=1; j->entry=b->speed;
             j->travel=b->path;
             j->axis=s->imu.pitch; j->start=l;
         }
-        else if (j->ticks>=325U) { j->phase=J_RETURN; j->start=l; j->ticks=0; }
+        else if (j->ticks>=span+150U) { j->phase=J_RETURN; j->start=l; j->ticks=0; }
     }
     if (j->phase==J_PUSH) {
         /* A stalled leg still ends the pulse at 24 ms. Only confirmed
@@ -391,6 +410,7 @@ static void jump_step(Balance *b,const Sample *s,const Leg r[2],float *target,fl
         for (i=0;i<2;i++) {
             /* Compare extension rates 4 ms apart. A rapid start leaves
                residual thrust in the motor and CAN pipeline. */
+            float joint_lead=j->start>.115f && fabsf(r[i].angle)>.065f ? .031f : .025f;
             float lead=dl-j->past>.325f && r[i].dl>1.50f ? .035f : .024f;
             /* Long motor rundown is a two-leg event. An isolated
                velocity spike must not select the long predictor.
@@ -402,8 +422,8 @@ static void jump_step(Balance *b,const Sample *s,const Leg r[2],float *target,fl
             if (!j->cut && r[i].l+lead*fmaxf(0.f,r[i].dl)>.180f)
                 j->cut=lead>.05f ? "FAST_STROKE" : "STROKE";
             /* Allow for asymmetric branch travel during motor rundown. */
-            if (!j->cut && (s->pos[3*i]+.025f*s->vel[3*i]<36.f*DEG ||
-               -s->pos[3*i+1]-.025f*s->vel[3*i+1]<36.f*DEG)) j->cut="ANGLE";
+            if (!j->cut && (s->pos[3*i]+joint_lead*s->vel[3*i]<36.f*DEG ||
+               -s->pos[3*i+1]-joint_lead*s->vel[3*i+1]<36.f*DEG)) j->cut="ANGLE";
         }
         j->past=j->last; j->last=dl;
         if (j->cut) {
@@ -413,7 +433,7 @@ static void jump_step(Balance *b,const Sample *s,const Leg r[2],float *target,fl
     }
     if (j->phase==J_TUCK) {
         /* Leave more room for the shorter side of a tilted linkage. */
-        *target=.113f+limit(.16f*fabsf(s->imu.pitch),.016f); *rate=0.f;
+        *target=jump_tuck_length(j,s); *rate=0.f;
         /* Use the highest extension rate while still unloading the tires
            to place the tuck near the apex. Bound both flight windows. */
         if (j->ticks<15U && dl>j->launch) j->launch=dl;
@@ -421,8 +441,13 @@ static void jump_step(Balance *b,const Sample *s,const Leg r[2],float *target,fl
         if (j->ticks>=j->air) { j->phase=J_REACH; j->ticks=0; }
     }
     if (j->phase==J_REACH) {
-        jump_ramp(.113f+limit(.16f*fabsf(s->imu.pitch),.016f),.161f,j->ticks,46U,target,rate);
-        if ((j->ticks>18U && (b->vertical_g>2.25f || dl<-.70f)) || j->ticks>=115U) {
+        jump_ramp(jump_tuck_length(j,s),.161f,j->ticks,46U,target,rate);
+        /* With a long drive pulse the delayed leg rebound can exceed
+           2.25 g while both legs are still extending. Keep compression
+           detection live and suppress only that early acceleration cue. */
+        if ((j->ticks>18U && (dl<-.70f || (b->vertical_g>2.25f &&
+             (j->push<23U || j->ticks>43U || dl<=0.f)))) ||
+             j->ticks>=115U) {
             j->land=j->ticks; j->phase=J_LAND; j->ticks=0;
         }
     }
@@ -433,8 +458,9 @@ static void jump_step(Balance *b,const Sample *s,const Leg r[2],float *target,fl
         if (j->ticks>=150U) j->phase=J_IDLE;
     }
     if (j->phase==J_RETURN) {
-        jump_ramp(j->start,b->leg_cmd,j->ticks,145U,target,rate);
-        if (j->ticks>=145U) j->phase=J_IDLE;
+        unsigned span=145U+(unsigned)(3300.f*fmaxf(0.f,b->leg_cmd-.155f));
+        jump_ramp(j->start,b->leg_cmd,j->ticks,span,target,rate);
+        if (j->ticks>=span) j->phase=J_IDLE;
     }
 }
 #endif
@@ -941,7 +967,8 @@ int balance_step(Balance *b, const Sample *s, float out[N], int starting, const 
             else force=limit(16.f+1050.f*(jt-r[i].l)+42.f*(jv-r[i].dl)-side*roll,85.f);
             /* A delayed but fast extension can rebound into the folded
                stop. Leave more stroke and ease the tuck in that case. */
-            if (phase==J_TUCK && b->jump.push>=12U && b->jump.launch>2.5f) {
+            if (phase==J_TUCK && b->jump.push>=12U && (b->jump.launch>2.5f ||
+                (b->jump.push==12U && b->jump.launch>1.75f))) {
                 force=limit(850.f*(.122f-r[i].l)-36.f*r[i].dl-side*roll,85.f);
             }
             if (phase==J_TUCK && r[i].l<.152f && r[i].dl<-.8f)

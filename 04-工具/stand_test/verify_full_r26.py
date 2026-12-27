@@ -21,9 +21,11 @@ def run(task):
     dll,sign,l,drag,mu,com,settle,verbose,profile,*fixture=task
     # Optional R32 replay of residual forward drive near upright.
     # Wheel effort still goes through the same speed and torque bounds.
+    noise=''
     roll_error=0.
     if len(fixture)==4 and isinstance(fixture[-1],dict):
-        roll_error=m.radians(fixture[-1]['roll_error'])
+        noise=fixture[-1].get('noise','')
+        roll_error=m.radians(fixture[-1].get('roll_error',0.))
         fixture=fixture[:-1]
     surge=0.
     if len(fixture)==1 and isinstance(fixture[0],dict):
@@ -48,6 +50,16 @@ def run(task):
         mj.mj_forward(p,d)
         z=[d.geom(i+'tire').xpos[2]-.068 for i in 'LR']
         assert abs(min(z))<1.e-6 and max(z)<.18,z
+    if noise.startswith('bank'):
+        # Hold the initial pose at first floor contact and release at ACK.
+        half=m.radians(float(noise[4:]))/2
+        cp,sp=d.qpos[3],d.qpos[5]
+        cr,sr=m.cos(half),m.sin(half)
+        d.qpos[3:7]=[cp*cr,cp*sr,sp*cr,-sp*sr]
+        mj.mj_forward(p,d)
+        d.qpos[2]-=min([d.geom(i+'tire').xpos[2]-.068 for i in 'LR']+
+                       [d.geom_xpos[i,2]-.010 for i in (1,2,3,4)])
+        mj.mj_forward(p,d)
     upright_ms=None; near_rate=0.; near_speed=0.
     gapmax=0.;first_lift=None;pre_pitch=0;rollout=0.
     rollers=(1,2) if sign>0 else (3,4)
@@ -62,6 +74,7 @@ def run(task):
             lib=ctx.fresh_full()
             lib.inject_acc.argtypes=[host.F]*3
             lib.seed_imu.argtypes=[host.F]*2
+            if noise=='smallStick':lib.rc_reset()
             lib.seed_imu(plant_sample(d)[12],plant_sample(d)[13]+roll_error)
             lib.estimated_pitch.restype=host.F
             lib.estimated_roll.restype=host.F
@@ -69,8 +82,30 @@ def run(task):
                 a=plant_sample(d)
                 g=(d.qvel[:3]-previous)/.002;previous[:]=d.qvel[:3];g[2]+=9.81
                 g=np.clip(d.xmat[1].reshape(3,3).T@g/9.81,-6,6)
+                # Passive readings only. No change to the plant once motors are on.
+                if noise and k<0 and k%25==5:
+                    a=list(a)
+                    if noise=='gyro':a[15]+=.25
+                    if noise=='wheel':a[8]=2.35
+                    if noise=='hip':a[6]=.51
+                    if noise=='gravity':g[2]+=.105
+                if k<0 and noise:
+                    a=list(a)
+                    if noise=='briefHip' and k%33==7:a[6]=.58
+                    if noise=='bothHip' and k%33==7:a[6]=a[9]=.50
+                    if noise=='briefRate' and k%30 in (5,6):a[15]+=.25
+                    if noise=='briefZ' and k%30 in (5,6):g[2]+=.105
+                    if noise=='smallStick':lib.rc_set(4,1055 if k%29<5 else 992)
+                if noise.startswith('slope') and k<=1:
+                    # Passive attitude/gravity offset, held only through ACK.
+                    bias=m.radians(float(noise[5:]))
+                    g=np.array([-m.sin(a[12]+bias),0.,m.cos(a[12]+bias)])
+                if noise in ('positive','negative') and k<=1:
+                    # Static inclination of the gravity estimate while waiting.
+                    bias=(1 if noise=='positive' else -1)*sign*m.radians(7.6)
+                    g=np.array([-m.sin(a[12]+bias),0.,m.cos(a[12]+bias)])
                 lib.inject_acc(*g)
-                st=lib.run_tick(host.Sample(*a),out,host.HIGH if k>=0 else host.LOW,0,host.ERR)
+                st=lib.run_tick(host.Sample(*a),out,host.HIGH if k>=0 else host.LOW,0,0 if noise and k<0 else host.ERR)
                 if lib.host_error_count():raise ValueError(lib.host_error_text())
                 if k>200 and abs(a[12])<5*host.DEG and st==RISING:
                     if upright_ms is None:upright_ms=k*2

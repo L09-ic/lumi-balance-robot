@@ -15,6 +15,7 @@
 #define RISE_JOINT_CAP 2.87f /* includes MIT rounding margin */
 #define MOTOR_JUMP 8
 #define JUMP_PEAK 18.f
+#define JUMP_RUN_MAX 2.12f /* CH2 and commanded speed, m/s */
 #define JUMP_STALL_TICKS 12U /* 24 ms including the torque ramp */
 #define JUMP_RECOVER 16
 #define MOTOR_RIGHTING 2
@@ -129,12 +130,12 @@ typedef struct {
 #ifdef FULL_DEMO
 enum { J_IDLE, J_SQUAT, J_PUSH, J_TUCK, J_REACH, J_LAND, J_RETURN };
 typedef struct {
-    unsigned phase, ticks, low, high, ready, stable, blocked, bumps, unsettled, push, air, land;
+    unsigned phase, ticks, ease, low, high, ready, stable, blocked, bumps, unsettled, push, air, land;
     uint32_t frame;
     int abort_push;
     float axis, travel;
     const char *cut;
-    float start, request, speed, entry, ff, launch, last, past;
+    float crouch, start, request, speed, entry, ff, launch, last, past;
 } Jump;
 typedef enum { CURB_NONE, CURB_ROLLING, CURB_STEEP, CURB_LIFT } CurbMode;
 #endif
