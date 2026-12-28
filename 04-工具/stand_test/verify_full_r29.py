@@ -92,6 +92,28 @@ def simulate(lib,speed=0.,drag=0,mu=.7,lag=4,tau=6,available=18.,skew=0.,com=0.,
         age=(k-trigger)*2-at
         prep=perturb and age>=0 and lib.jump_phase()==1
         if prep:
+            if perturb=='trim42' and age in (40,150):
+                lib.rc_set(2,992+int(np.sign(speed))*(60+round(abs(speed)*253)+(45 if age==40 else 0)))
+            if perturb=='chassis42' and age%32 in (0,2):
+                a=list(a);a[15]+=.52 if age%32==0 else -.52
+            if perturb=='buzz42' and age%20 in (0,2):g[2]+=.53 if age%20==0 else -.53
+            if perturb=='burst42' and 110<=age<124:
+                a=list(a);a[15]+=.63
+            if perturb=='body42' and age%32==0:
+                a=list(a);a[15]+=.46;g[2]+=.40
+            if perturb=='pitch42' and 260<=age<276:g[2]+=.92
+            if perturb=='motor42' and age%30 in (0,2):
+                a=list(a)
+                for j in (6,9):a[j]+=1.45;a[j+1]-=1.45
+            if perturb in ('rc42','mix42'):
+                step=(0,12,24,37,18,0,-14,-23,-9)[(age//52)%9]
+                lib.rc_set(2,992+int(np.sign(speed))*(60+round(abs(speed)*253)+step))
+            if perturb=='mix42' and age%24==0:g[2]+=.32
+            if perturb=='shake42':g[2]+=.65
+            if perturb=='yaw42':lib.rc_set(4,1190)
+            if perturb=='later42' and age>=290:lib.rc_set(5,192)
+            if perturb=='skew42':
+                a=list(a);a[15]+=.67
             if perturb=='ripple36' and age%26==0:g[2]+=.30
             if perturb=='gyro36' and age%28==0:
                 a=list(a);a[15]+=.44

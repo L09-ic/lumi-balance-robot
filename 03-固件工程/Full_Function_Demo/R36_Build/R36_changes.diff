@@ -1,0 +1,389 @@
+--- R35_User/balance.c
++++ R36_User/balance.c
+@@ -69,12 +69,12 @@
+ /* Estimate both roller clearances on the local tire plane from the
+    assembled roller centres (m). X forward, Y left, Z up. Allow negative
+    clearance during a fall, but require a plausible rest pose to restart. */
+-int support_gaps(const Sample *s,float gaps[2])
++static int solve_gaps(const Sample *s,float gaps[2],float max_roll)
+ {
+     float p=s->imu.pitch, roll=s->imu.roll;
+     float sp,cp,cr,sr,front,offset;
+     int i;
+-    if (!(fabsf(p)>24*DEG && fabsf(p)<72*DEG && fabsf(roll)<7*DEG)) return 0;
++    if (!(fabsf(p)>24*DEG && fabsf(p)<72*DEG && fabsf(roll)<max_roll)) return 0;
+     sp=sinf(p); cp=cosf(p); cr=cosf(roll); sr=sinf(roll);
+     front=p>0.f ? .163f : -.164f;
+     offset=p>0.f ? .07865f : .08065f;
+@@ -88,6 +88,18 @@
+         gaps[i]=gap;
+     }
+     return p>0.f ? 1 : -1;
++}
++
++int support_gaps(const Sample *s,float gaps[2])
++{
++    return solve_gaps(s,gaps,7*DEG);
++}
++
++/* Wider roll is only for a passive front start. Wheel push, fall
++   detection and balance use the original two-sided envelope. */
++int parked_gaps(const Sample *s,float gaps[2])
++{
++    return solve_gaps(s,gaps,(s->imu.pitch>0.f ? 8.5f:7.f)*DEG);
+ }
+ 
+ int support_pair(const Sample *s,float tolerance,int resting)
+@@ -346,8 +358,11 @@
+ static float jump_tuck_length(const Jump *j,const Sample *s)
+ {
+     float slow=fminf(1.f,fmaxf(0.f,((float)j->push-18.f)/3.f));
++    /* A biased hip reaches its folded stop earlier. Reserve extra
++       compression travel all the way through the tuck/reach transition. */
++    float fold_room=.113f+fminf(.027f,10.f*fmaxf(0.f,j->crouch-.111f));
+     float pose=.113f+limit(.16f*fabsf(s->imu.pitch),.016f);
+-    return fmaxf(fmaxf(j->crouch+.002f,pose),.113f+.019f*slow);
++    return fmaxf(fmaxf(fold_room,pose),.113f+.019f*slow);
+ }
+ 
+ static void jump_step(Balance *b,const Sample *s,const Leg r[2],float *target,float *rate)
+@@ -361,19 +376,29 @@
+            reaches the encoder guard, without changing the hard stops. */
+         float sweep=fmaxf(fabsf(r[0].angle),fabsf(r[1].angle));
+         unsigned span=175U+j->ease+(unsigned)(3300.f*fmaxf(0.f,j->start-.155f));
+-        int aligned;
++        unsigned bad=1U;
++        int aligned=0;
+         float shock=fabsf(b->vertical_g-1.f);
+         float reserve=.111f+fminf(.010f,.16f*fmaxf(0.f,sweep-.045f));
+         if (reserve>j->crouch) j->crouch=fminf(reserve,j->crouch+.0002f);
+-        aligned=j->ticks>=span && !j->blocked && fabsf(l-j->crouch)<.0055f &&
+-            fabsf(r[0].l-r[1].l)<.008f && sweep<.105f && fabsf(s->imu.roll)<.045f &&
+-            fabsf(s->imu.pitch)<.078f && fabsf(s->imu.wy)<.40f;
++        if (j->ticks>=span) {
++            /* Remember the last failed alignment sample for the operator. */
++            bad=(j->blocked ? 1U:0U) |
++                (fabsf(l-j->crouch)<.0055f ? 0U:2U) |
++                (fabsf(r[0].l-r[1].l)<.008f ? 0U:4U) |
++                (sweep<.131f ? 0U:8U) |
++                (fabsf(s->imu.roll)<.045f && fabsf(s->imu.pitch)<.078f ? 0U:16U) |
++                (fabsf(s->imu.wy)<.40f ? 0U:32U) |
++                (fabsf(dl)<.060f ? 0U:64U) | (shock<.24f ? 0U:128U);
++            if (bad) j->prep_mask=bad;
++            aligned=!(bad & 31U) && fabsf(s->imu.wy)<.50f;
++        }
+         jump_ramp(j->start,j->crouch,j->ticks,span,target,rate);
+-        if (aligned && fabsf(dl)<.060f && shock<.24f) {
++        if (!bad) {
+             ++j->ready;
+             ++j->stable;
+         } else {
+-            /* Only small speed/acceleration ripple may keep partial
++            /* Small rate or acceleration ripple may keep partial
+                credit. Always finish with six consecutive clean ticks. */
+             if (aligned && j->ready>2U && fabsf(dl)<.075f && shock<.50f)
+                 j->ready-=2U;
+@@ -410,7 +435,7 @@
+         for (i=0;i<2;i++) {
+             /* Compare extension rates 4 ms apart. A rapid start leaves
+                residual thrust in the motor and CAN pipeline. */
+-            float joint_lead=j->start>.115f && fabsf(r[i].angle)>.065f ? .031f : .025f;
++            float joint_lead=fabsf(r[i].angle)>.055f ? .040f : .025f;
+             float lead=dl-j->past>.325f && r[i].dl>1.50f ? .035f : .024f;
+             /* Long motor rundown is a two-leg event. An isolated
+                velocity spike must not select the long predictor.
+@@ -969,7 +994,7 @@
+                stop. Leave more stroke and ease the tuck in that case. */
+             if (phase==J_TUCK && b->jump.push>=12U && (b->jump.launch>2.5f ||
+                 (b->jump.push==12U && b->jump.launch>1.75f))) {
+-                force=limit(850.f*(.122f-r[i].l)-36.f*r[i].dl-side*roll,85.f);
++                force=limit(850.f*(fmaxf(.122f,jt)-r[i].l)-36.f*r[i].dl-side*roll,85.f);
+             }
+             if (phase==J_TUCK && r[i].l<.152f && r[i].dl<-.8f)
+                 force+=fmaxf(0.f,b->jump.launch-2.2f)*22.f;
+--- R35_User/main.c
++++ R36_User/main.c
+@@ -76,7 +76,7 @@
+     MX_FDCAN2_Init();
+ 
+     SBUS_Start();
+-    printf("\r\nFULL_FUNCTION_DEMO R35 | CH5 jump | R41 balance + motion + ToF | FreeRTOS | CH6 arm | DMA %p\r\n",
++    printf("\r\nFULL_FUNCTION_DEMO R36 | CH5 jump | R41 balance + motion + ToF | FreeRTOS | CH6 arm | DMA %p\r\n",
+            SBUS_GetRxBuffer());
+     printf("TOF: front=UART7/PE7 rear=USART10/PE2 115200 8N1; warning in all states except TRIPPED/STOP\r\n");
+     if ((uint32_t)SBUS_GetRxBuffer() < 0x24000000U ||
+--- R35_User/self_right.h
++++ R36_User/self_right.h
+@@ -6,6 +6,7 @@
+ typedef struct {
+     int paused_motor;
+     uint32_t paused_at;
++    unsigned paused, clean_needed;
+     unsigned low_ticks, calm, ticks, upright, rolling, contact_ticks, waiting, ready;
+     uint32_t low_at, contact_at;
+     int direction, active, lifted, parked_low, steep;
+@@ -37,14 +38,20 @@
+     float gravity=transient ? .12f : .09f;
+     const Attitude *a=&sample.imu;
+     float pitch=fabsf(a->pitch),near_gap,other_gap;
++    float hip=transient ? (a->pitch>0.f ? .60f:.56f) : .45f;
+     int i,dir;
+     rest_valid=0; rest_motor=-1;
+     rise_wait="WAIT_STICK";
+-    if (!sticks_centered()) return 0;
++    if (!sticks_centered()) {
++        /* A small stick excursion may pause LOW only. Edge and ACK are strict. */
++        if (!transient || !rc_ok || a->pitch<=0.f) return 0;
++        for (i=1;i<=3;i++)
++            if (fabsf((float)rc_frame.ch[i]-MOTION_RAW_CENTER)>70.f) return 0;
++    }
+     rise_wait="WAIT_PITCH";
+     if (!(pitch>26*DEG && pitch<68.5f*DEG)) return 0;
+     rise_wait="WAIT_ROLL";
+-    if (!(fabsf(a->roll)<7*DEG)) return 0;
++    if (!(fabsf(a->roll)<(a->pitch>0.f ? 8.5f:7.f)*DEG)) return 0;
+     rise_wait="WAIT_GYRO";
+     if (!(fabsf(a->wx)<gyro && fabsf(a->wy)<gyro && fabsf(a->wz)<gyro)) return 0;
+     rise_wait="WAIT_GRAVITY";
+@@ -52,17 +59,17 @@
+           fabsf(imu_diag.acc[1])<.16f &&
+           fabsf(imu_diag.acc[2]-cosf(a->pitch))<gravity)) return 0;
+     for (i=0;i<N;i++) {
+-        if (transient && fabsf(sample.vel[i])>=(i%3==2 ? 2.0f : .45f)) {
++        if (transient && a->pitch<0.f && fabsf(sample.vel[i])>=(i%3==2 ? 2.0f : .45f)) {
+             if (rest_motor>=0) return 0;
+             rest_motor=i;
+         }
+-        if (!(fabsf(sample.vel[i])<(i%3==2 ? (transient?2.4f:2.f) : (transient?.56f:.45f)))) {
++        if (!(fabsf(sample.vel[i])<(i%3==2 ? (transient?2.4f:2.f) : hip))) {
+             rise_wait=i%3==2 ? "WAIT_WHEEL" : "WAIT_HIP";
+             return 0;
+         }
+     }
+     rise_wait="WAIT_LINKAGE";
+-    dir=support_gaps(&sample,rest_gap);
++    dir=parked_gaps(&sample,rest_gap);
+     if (!dir) return 0;
+     rest_valid=1;
+     /* Both kinematic chains must solve. The lowest drive tire must
+@@ -73,11 +80,14 @@
+     /* A folded leg opposite a swept leg can put the unloaded tire
+        105 mm above the plane. The extra range requires a much tighter
+        contact fit, low roll and a valid, stationary gravity vector. */
++    if (fabsf(a->roll)>=7*DEG &&
++        !(fabsf(near_gap)<.014f && fabsf(imu_diag.acc[1]-cosf(pitch)*sinf(a->roll))<.045f &&
++          fabsf(imu_diag.acc[2]-cosf(pitch)*cosf(a->roll))<.045f)) return 0;
+     if (pitch>=67*DEG || other_gap<-.095f) {
+         if (pitch>=67*DEG) rise_wait="WAIT_PITCH";
+         if (!(fabsf(near_gap)<=.014f && other_gap>=-.110f &&
+-              fabsf(a->roll)<4.5f*DEG && fabsf(imu_diag.acc[1])<.09f &&
+-              fabsf(imu_diag.acc[2]-cosf(pitch))<.045f)) return 0;
++              fabsf(a->roll)<(dir>0 ? 5.6f:4.5f)*DEG && fabsf(imu_diag.acc[1])<.09f &&
++              fabsf(imu_diag.acc[2]-cosf(pitch))<(transient && dir>0 ? .12f:.045f))) return 0;
+     } else if (!(fabsf(near_gap)<=.024f)) return 0;
+     rise_wait="WAIT_STILL";
+     return dir;
+@@ -91,35 +101,43 @@
+ static int rise_edge(int motors, uint32_t now)
+ {
+     int dir=motors ? parked_side() : 0;
+-    /* Only a single small excursion under LOW can keep partial credit.
+-       Never count it, light READY on it, or use it for the edge or ACK. */
+-    if (!dir && motors && arm_switch==RC_LOW && rise.low_ticks>0U) {
++    /* Keep partial dwell across a bounded LOW-only burst. A passive
++       CAN status may be held across several interleaved register polls.
++       A second burst needs a longer clean window first. */
++    if (!dir && motors && arm_switch==RC_LOW && rise.low_ticks>0U &&
++        (rise.paused || (rise.low_ticks>=8U && rise.calm>=rise.clean_needed))) {
+         const char *why=rise_wait;
+         int same=parked_check(1);
+-        rise_wait=why;
+-        if (same && same==rise.direction && rise.calm>=8U && rise.low_ticks>=8U) {
+-            rise.paused_motor=rest_motor;
+-            if (rest_motor>=0) rise.paused_at=driver[rest_motor].tick;
+-            rise.low_ticks-=2U;
+-            rise.calm=0;
+-            return 0;
+-        }
+-        /* PASSIVE polls interleave registers and status. Multiple ticks
+-           with the same CAN timestamp are still just one observation. */
+-        if (same && same==rise.direction && !rise.calm && rest_motor>=0 &&
+-            rise.paused_motor==rest_motor && driver[rest_motor].tick==rise.paused_at &&
+-            now-rise.paused_at<=16U &&
++        unsigned budget=same>0 ? 8U : 1U;
++        if (same<0 && rise.paused && rest_motor>=0 && rise.paused_motor==rest_motor &&
++            driver[rest_motor].tick==rise.paused_at && now-rise.paused_at<=16U &&
+             fabsf(sample.imu.wx)<.22f && fabsf(sample.imu.wy)<.22f && fabsf(sample.imu.wz)<.22f &&
+             fabsf(imu_diag.acc[0]+sinf(sample.imu.pitch))<.09f &&
+-            fabsf(imu_diag.acc[2]-cosf(sample.imu.pitch))<.09f) return 0;
+-    }
+-    if (!dir || !rc_ok || dir!=rise.direction) rise.low_ticks=rise.calm=0;
++            fabsf(imu_diag.acc[2]-cosf(sample.imu.pitch))<.09f) budget=9U;
++        rise_wait=why;
++        if (same && same==rise.direction && rise.paused<budget) {
++            if (!rise.paused) {
++                rise.low_ticks-=2U;
++                rise.paused_motor=rest_motor;
++                if (rest_motor>=0) rise.paused_at=driver[rest_motor].tick;
++            }
++            ++rise.paused;
++            rise.calm=0;
++            rise.clean_needed=same>0 && rise.paused>1U ? 14U:8U;
++            return 0;
++        }
++    }
++    if (!dir || !rc_ok || dir!=rise.direction) {
++        rise.low_ticks=rise.calm=rise.paused=0;
++        rise.clean_needed=8U;
++    }
++    rise.paused=0;
+     rise.direction=dir;
+     if (arm_switch==RC_LOW) rise.parked_low=fabsf(sample.imu.pitch)>24*DEG;
+     if (arm_switch==RC_LOW && dir) {
+         rise.low_at=now;
+-        if (rise.calm<8U) ++rise.calm;
+-        if (rise.low_ticks<49U || (rise.low_ticks==49U && rise.calm>=8U)) ++rise.low_ticks;
++        if (rise.calm<rise.clean_needed) ++rise.calm;
++        if (rise.low_ticks<49U || (rise.low_ticks==49U && rise.calm>=rise.clean_needed)) ++rise.low_ticks;
+     } else if (arm_switch==RC_HIGH) {
+         int edge=dir && rise.low_ticks>=50U && now-rise.low_at<=400U;
+         rise.low_ticks=rise.calm=0;
+--- R35_User/stand.c
++++ R36_User/stand.c
+@@ -445,6 +445,7 @@
+     float wy=fabsf(sample.imu.wy), wx=fabsf(sample.imu.wx);
+     float az=fabsf(imu_diag.acc[2]-1.f);
+     float error=fabsf(bal.speed-m->cmd.speed);
++    int height_trim=rc_frame.ch[2]<932U || rc_frame.ch[2]>1052U;
+     if (HAL_GetTick()-rc_frame.tick>30U) { jump_reason="RC_AGE"; return 0; }
+     if (!jump_power(now,squat ? 4U : 3U)) { jump_reason="POWER_FB"; return 0; }
+     if (elapsed<900U || bal.drop_ticks || bal.impact || bal.blocked || bal.catch_ticks ||
+@@ -458,10 +459,13 @@
+           fabsf(bal.speed)<2.26f && error<(squat ? .40f : .25f) &&
+           fabsf(m->cmd.turn)<.035f && fabsf(m->target_turn)<.035f &&
+           m->cmd.leg>=MOTION_LEG_MIN && m->cmd.leg<=MOTION_LEG_MAX && fabsf(m->cmd.leg_rate)<.002f &&
+-          rc_frame.ch[2]>=932U && rc_frame.ch[2]<=1052U &&
++          (!height_trim || (squat && rc_frame.ch[2]>=922U && rc_frame.ch[2]<=1062U)) &&
+           rc_frame.ch[3]>=918U && rc_frame.ch[3]<=1066U)) {
+         jump_reason="STICKS"; return 0;
+     }
++    /* Hold the selected height through a tiny CH3 excursion. Wait
++       for centre and a new settled window before granting thrust. */
++    if (height_trim) j->blocked=1;
+     /* A fast coast through neutral, braking or reversal is not a request
+        to jump at the old speed. Require a matching direction and demand. */
+     if (fabsf(m->cmd.speed)>.30f && (m->cmd.speed*m->stick_speed<=0.f ||
+@@ -505,11 +509,20 @@
+     j->high=j->low=0;
+     if (j->frame==rc_frame.tick) { jump_reason="RC_AGE"; return; }
+     if (!jump_gate(now,m)) { prep_result=jump_reason; return; }
+-    j->phase=J_SQUAT; j->ticks=j->ready=j->stable=j->blocked=j->bumps=j->unsettled=0;
++    j->prep_mask=0; j->phase=J_SQUAT; j->ticks=j->ready=j->stable=j->blocked=j->bumps=j->unsettled=0;
+     /* Give a forward or backward acceleration lean time to unwind
+        before reaching full crouch. Cruise and standing use R34 timing. */
+-    j->ease=(fabsf(m->stick_speed)>1.03f && m->accel>.05f && fabsf(m->cmd.speed)>.08f) ?
++    j->rolling=fabsf(m->stick_speed)>1.03f ||
++        (m->stick_speed*m->cmd.speed>0.f && fabsf(m->stick_speed)-fabsf(m->cmd.speed)>.18f);
++    j->ease=(j->rolling && m->accel>.05f && fabsf(m->cmd.speed)>.08f) ?
+         (unsigned)(60.f*fminf(1.f,fmaxf(0.f,(fabsf(sample.imu.pitch)-.035f)/.035f))) : 0U;
++    /* At a crawl, a loaded stance can be asymmetric even after
++       acceleration has ended. Leave normal timing for centred hips. */
++    if (m->stick_speed>.03f && m->stick_speed<.50f) {
++        float skew=fmaxf(fabsf(sample.pos[LA]+sample.pos[LE]),
++                         fabsf(sample.pos[RA]+sample.pos[RE]));
++        if (fabsf(sample.imu.pitch)>(skew>.070f ? .025f:.035f)) j->ease=60U;
++    }
+     j->crouch=.111f; j->start=m->cmd.leg; j->request=m->stick_speed; j->speed=m->cmd.speed;
+     j->push=j->air=j->land=0; j->ff=j->launch=j->last=j->past=0.f;
+     jump_reason="SQUAT";
+@@ -831,12 +844,12 @@
+     log_write(buf);
+ 
+     snprintf(buf,sizeof(buf),
+-        "[R35_JUMP] ch5=%u phase=%u why=%s count=%u push_ms=%u tuck_ms=%u reach_ms=%u prep_bad=%u ready=%u last_prep=%s crouch_mm=%d\r\n",
++        "[R36_JUMP] ch5=%u phase=%u why=%s count=%u push_ms=%u tuck_ms=%u reach_ms=%u prep_bad=%u ready=%u last_prep=%s crouch_mm=%d prep_mask=%u\r\n",
+         (unsigned)(rc_ok?rc_frame.ch[4]:0),bal.jump.phase,jump_reason,jump_count,
+-        2U*jump_last.push,2U*jump_last.tuck,2U*jump_last.reach,bal.jump.bumps,bal.jump.ready,prep_result,(int)(bal.jump.crouch*1000.f));
++        2U*jump_last.push,2U*jump_last.tuck,2U*jump_last.reach,bal.jump.bumps,bal.jump.ready,prep_result,(int)(bal.jump.crouch*1000.f),bal.jump.prep_mask);
+     log_write(buf);
+     snprintf(buf,sizeof(buf),
+-        "[R35_TAKEOFF] n=%u cut=%s stage=%u min_mv=%u dl_mm_s=%d pkP10=%d preP10=%d preWy100=%d reqV=%d inV=%d outV=%d\r\n",
++        "[R36_TAKEOFF] n=%u cut=%s stage=%u min_mv=%u dl_mm_s=%d pkP10=%d preP10=%d preWy100=%d reqV=%d inV=%d outV=%d\r\n",
+         jump_count,jump_last.cut ? jump_last.cut:"NONE",jump_last.stage,jump_last.min_mv,
+         (int)(jump_last.dl*1000.f),(int)(jump_last.peak_pitch*(10.f/DEG)),
+         (int)(jump_last.pitch*(10.f/DEG)),(int)(jump_last.rate*100.f),
+@@ -848,12 +861,15 @@
+        req is the capped request, not a claim that the driver accepted it.
+        tqraw is the driver-reported MIT torque code, with age per motor. */
+ #if defined(FIXED_R11) && !defined(FIXED_HOST)
+-    if (state==READY && arm_switch==RC_LOW && rise.parked_low) {
++    if (!hot && arm_switch==RC_LOW && (rise.parked_low || state==TRIPPED ||
++        (state==MONITOR && fabsf(sample.imu.pitch)>24*DEG))) {
++        int valid=state==READY && rest_valid;
+         snprintf(buf,sizeof(buf),
+-            "[R35_GATE] ms=%lu why=%s low_ms=%u gap_valid=%d gap10=%d,%d "
++            "[R36_GATE] ms=%lu why=%s low_ms=%u gap_valid=%d gap10=%d,%d P10=%d R10=%d calm=%u "
+             "ch2=%u ch3=%u ch4=%u gyro100=%d,%d,%d qd100=%d,%d,%d,%d\r\n",
+-            (unsigned long)now,reason,2U*rise.low_ticks,rest_valid,
+-            rest_valid?(int)(rest_gap[0]*10000.f):0,rest_valid?(int)(rest_gap[1]*10000.f):0,
++            (unsigned long)now,reason,2U*rise.low_ticks,valid,
++            valid?(int)(rest_gap[0]*10000.f):0,valid?(int)(rest_gap[1]*10000.f):0,
++            (int)(sample.imu.pitch*(10.f/DEG)),(int)(sample.imu.roll*(10.f/DEG)),rise.calm,
+             (unsigned)rc_frame.ch[1],(unsigned)rc_frame.ch[2],(unsigned)rc_frame.ch[3],
+             (int)(sample.imu.wx*100),(int)(sample.imu.wy*100),(int)(sample.imu.wz*100),
+             (int)(sample.vel[LA]*100),(int)(sample.vel[LE]*100),
+@@ -863,7 +879,7 @@
+     if (!hot && last_stop.why[0]) {
+         const Sample *s=&last_stop.s;
+         snprintf(buf,sizeof(buf),
+-            "[R35_LAST] ms=%lu why=%s rise_ms=%u contact_ms=%u P10=%d R10=%d wy100=%d "
++            "[R36_LAST] ms=%lu why=%s rise_ms=%u contact_ms=%u P10=%d R10=%d wy100=%d "
+             "q10=%d,%d,%d,%d w100=%d,%d off=%u handoff=%u hold_ms=%lu phase=%u prep_bad=%u\r\n",
+             (unsigned long)last_stop.at,last_stop.why,2U*last_stop.ticks,2U*last_stop.contact,
+             (int)(s->imu.pitch*(10.f/DEG)),(int)(s->imu.roll*(10.f/DEG)),(int)(100.f*s->imu.wy),
+@@ -874,7 +890,7 @@
+         log_write(buf);
+     }
+     snprintf(buf,sizeof(buf),
+-        "[R35] ms=%lu rc=%d ch2=%u ch4=%u v=%d w=%d x=%d ref=%d trim=%d comp=%d "
++        "[R36] ms=%lu rc=%d ch2=%u ch4=%u v=%d w=%d x=%d ref=%d trim=%d comp=%d "
+         "active=%d anchor=%d park=%u catch=%u imu=%u tol=%u why=%s "
+         "req=%d,%d,%d,%d,%d,%d tqraw=%u,%u,%u,%u,%u,%u age=%lu,%lu,%lu,%lu,%lu,%lu\r\n",
+         (unsigned long)now,rc_ok,(unsigned)(rc_ok?rc_frame.ch[1]:0),
+@@ -1189,7 +1205,7 @@
+             !(before==J_LAND && bal.jump.ticks>=65U)) {
+             /* Carry the existing ramp briefly during crouch. Taper only
+                the increase already allowed by the motion controller. */
+-            if (before==J_SQUAT && fabsf(bal.jump.request)>1.03f && bal.jump.ticks<100U &&
++            if (before==J_SQUAT && bal.jump.rolling && bal.jump.ticks<100U &&
+                 next.cmd.speed*motion.cmd.speed>0.f &&
+                 fabsf(next.cmd.speed)>fabsf(motion.cmd.speed)) {
+                 float w=1.f-.01f*(float)bal.jump.ticks;
+@@ -1200,7 +1216,7 @@
+             /* Land at the tested neutral height, then slew back via CH3. */
+             next.cmd.leg=(before>=J_PUSH && before<=J_LAND) ? MOTION_LEG_CENTER : motion.cmd.leg;
+             next.leg_setpoint=motion.leg_setpoint;
+-            if (bal.jump.phase!=J_SQUAT || fabsf(bal.jump.request)<=1.03f || bal.jump.ticks>=100U) next.accel=0.f;
++            if (bal.jump.phase!=J_SQUAT || !bal.jump.rolling || bal.jump.ticks>=100U) next.accel=0.f;
+         }
+         /* Discard the old forward demand when pinned. A new stick command
+            away from the obstacle remains available without a timer. */
+--- R35_User/stand.h
++++ R36_User/stand.h
+@@ -121,6 +121,7 @@
+ } Sample;
+ int support_pair(const Sample *s,float tolerance,int resting);
+ int support_gaps(const Sample *s,float gap[2]);
++int parked_gaps(const Sample *s,float gap[2]);
+ /* Motion command. speed m/s, turn rad/s (yaw-rate setpoint), leg m, leg_rate m/s.
+    balance_step() treats a NULL command as speed 0, turn 0, leg=MOTION_LEG_CENTER
+    (150 mm since 2026-12-18; was 120 mm), rate 0. */
+@@ -130,7 +131,7 @@
+ #ifdef FULL_DEMO
+ enum { J_IDLE, J_SQUAT, J_PUSH, J_TUCK, J_REACH, J_LAND, J_RETURN };
+ typedef struct {
+-    unsigned phase, ticks, ease, low, high, ready, stable, blocked, bumps, unsettled, push, air, land;
++    unsigned phase, ticks, ease, rolling, prep_mask, low, high, ready, stable, blocked, bumps, unsettled, push, air, land;
+     uint32_t frame;
+     int abort_push;
+     float axis, travel;

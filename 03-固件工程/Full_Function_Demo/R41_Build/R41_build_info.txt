@@ -1,0 +1,11 @@
+FULL_FUNCTION_DEMO R41 | offline build | not flashed
+Keil full rebuild, 0 errors, 0 warnings
+26 files match User. Compared with R40_Build/R40_User.
+Changed files: balance.c, lights.c, lights.h, main.c, self_right.h, stand.c, stand.h
+UVPROJX, UVOPTX, DebugConfig, startup and scatter match R40 after source path update
+Horco CMSIS-DAP / CMSIS_AGDI.dll / -UAny -O206 -S8 -C0 / STM32H72x-73x_1024.FLM
+HEX file bytes: 305618
+Intel HEX records: 6794, checksums verified, unique EOF
+Flash image: 108640 bytes, 0x08000000..0x0801a85f
+MSP 0x24016668, reset vector 0x080003a1
+SHA-256: d29cc4119ab3009e5520b4f1c36dd57df733d07a33ecfecf1cc6eafec0ebdfc3

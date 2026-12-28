@@ -1,0 +1,11 @@
+FULL_FUNCTION_DEMO R37 | offline build | not flashed
+Keil full rebuild, 0 errors, 0 warnings
+26 files match User. Compared with R36_Build/R36_User.
+Changed files: attitude_filter.h, main.c, self_right.h, stand.c, stand.h
+UVPROJX, UVOPTX, DebugConfig, startup and scatter match R36 after source path update
+Horco CMSIS-DAP / CMSIS_AGDI.dll / -UAny -O206 -S8 -C0 / STM32H72x-73x_1024.FLM
+HEX file bytes: 288870
+Intel HEX records: 6422, checksums verified, unique EOF
+Flash image: 102684 bytes, 0x08000000..0x0801911b
+MSP 0x240165f8, reset vector 0x080003a1
+SHA-256: cbc08314088eeafe0e9bc67224563426f93dd838501c2e37b18133c2bed513c9

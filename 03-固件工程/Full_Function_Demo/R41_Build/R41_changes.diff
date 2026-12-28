@@ -1,0 +1,328 @@
+--- R40_User/balance.c
++++ R41_User/balance.c
+@@ -765,6 +765,9 @@
+ #endif
+     x[0]=theta; x[1]=rate;
+ #ifdef FULL_DEMO
++    if (b->rise_hold && (b->motion_used || b->jump.phase ||
++        fabsf(b->turn_cmd)>.01f || fabsf(b->leg_rate)>.001f))
++        b->rise_hold=0;
+     /* Small, attempt-local leg reference for the first stationary hold.
+        The raw joint, safety checks and VMC geometry remain unmodified. */
+     if (b->rise_bias!=0.f) {
+@@ -860,6 +863,15 @@
+ #endif
+ #endif
+ #ifdef FULL_DEMO
++    /* After a rise, restore position and damping gains while the
++       ordinary stationary controller blends in. Both share the same
++       position cap. Pilot input cancels the extra terms above. */
++    if (b->rise_hold) {
++        float capture=1.f-b->blend;
++        x[2]=limit(x[2]+capture*1.30f*(b->path-b->iref+b->trim),FIXED_POSITION_LIMIT);
++        x[3]+=capture*limit(.95f*b->crawl,.20f);
++        if (capture<=0.f) b->rise_hold=0;
++    }
+     /* Free-spinning wheels misreport travel. Keep full attitude feedback
+        and reduce the influence of wheel odometry until landing settles. */
+     if (landing_active(b)) {
+--- R40_User/lights.c
++++ R41_User/lights.c
+@@ -44,19 +44,6 @@
+  * R11 flicker control: warning colour uses filtered_mm + quantisation, dynamic
+  * updates are limited to one per TOF_LED_UPDATE_MS (40 ms) and sent with
+  * TOF_LED_WARN_COPIES (2) frames instead of 3; state changes still send 3. */
+-static unsigned hint;
+-void lights_wait_hint(unsigned code, uint32_t now)
+-{
+-    static uint32_t start,last;
+-    static int tracking;
+-    if (!code) { tracking=0; hint=0; return; }
+-    if (!tracking) { tracking=1; start=now; last=now; }
+-    if (now-start>=750U && now-last>=250U) {
+-        hint=code;
+-        last=now;
+-    }
+-}
+-
+ void lights_show(LightState state, SwitchPos sw, uint32_t now)
+ {
+     static uint32_t last;
+@@ -66,8 +53,6 @@
+     static unsigned repeats;
+     static int sent;
+     static LightState previous;
+-    static unsigned shown_hint;
+-    unsigned code=state==LED_WAIT && sw==RC_LOW ? hint : 0U;
+     static uint8_t shown[2][2][3]; /* [strip][0=front zone, 1=rear zone] */
+     static const uint8_t rgb[][3]={
+         {255,115,0}, {0,0,255}, {0,255,0}, {255,0,0}
+@@ -116,10 +101,9 @@
+         }
+     }
+ 
+-    if (!sent || state != previous || code!=shown_hint)
++    if (!sent || state != previous)
+     {
+         previous = state;
+-        shown_hint=code;
+         sent = 1;
+         repeats = STATE_REPEAT_FRAMES;
+         last = now;
+@@ -176,14 +160,6 @@
+                                     rear_rgb[0], rear_rgb[1], rear_rgb[2]);
+             }
+         }
+-        /* At most six separated markers in the middle, outside ToF. */
+-        if (code && code<=6U && WS2812_GetLedCount(strip)>=30U) {
+-            unsigned j;
+-            for (j=0;j<code;j++) {
+-                uint16_t k=(uint16_t)(15U-code+2U*j);
+-                WS2812_SetPixel(strip,k,200,200,200);
+-            }
+-        }
+ #endif
+         WS2812_Show(strip);
+     }
+--- R40_User/lights.h
++++ R41_User/lights.h
+@@ -14,6 +14,5 @@
+  * READY/MONITOR is blue (the previous ambient-blue look); HOLD green,
+  * calibration/wait yellow, fault/stop red. The battery strip is independent
+  * and continues to show SoC via App/battery_led.c. */
+-void lights_wait_hint(unsigned code, uint32_t now);
+ void lights_show(LightState state, SwitchPos sw, uint32_t now);
+ #endif
+--- R40_User/main.c
++++ R41_User/main.c
+@@ -76,7 +76,7 @@
+     MX_FDCAN2_Init();
+ 
+     SBUS_Start();
+-    printf("\r\nFULL_FUNCTION_DEMO R40 | CH5 jump | R41 balance + motion + ToF | FreeRTOS | CH6 arm | DMA %p\r\n",
++    printf("\r\nFULL_FUNCTION_DEMO R41 | CH5 jump | R41 balance + motion + ToF | FreeRTOS | CH6 arm | DMA %p\r\n",
+            SBUS_GetRxBuffer());
+     printf("TOF: front=UART7/PE7 rear=USART10/PE2 115200 8N1; warning in all states except TRIPPED/STOP\r\n");
+     if ((uint32_t)SBUS_GetRxBuffer() < 0x24000000U ||
+--- R40_User/self_right.h
++++ R41_User/self_right.h
+@@ -12,10 +12,10 @@
+     int paused_motor, paused_pair;
+     uint32_t paused_at;
+     unsigned paused, clean_needed;
+-    unsigned low_ticks, calm, ticks, upright, rolling, contact_ticks, waiting, ready;
++    unsigned low_ticks, calm, ticks, upright, rising_samples, rolling, contact_ticks, waiting, ready;
+     uint32_t low_at, contact_at;
+     int direction, active, lifted, parked_low, steep, extended;
+-    float centre, align_bias, rate, speed, hint, residual, trim, initial[N];
++    float shift, centre, align_bias, rate, speed, hint, residual, trim, initial[N];
+ } Righting;
+ static Righting rise;
+ 
+@@ -279,7 +279,7 @@
+    as 500 Hz samples. A change of the ordinary gate's pose class must
+    not discard a still posture. No command is sent while qualifying. */
+ #define REST_MARGIN_TICKS 250U
+-/* Countable wait hints for a passive fallen machine. */
++/* Serial-only reason code for the passive long-leg check. */
+ static unsigned wait_hint;
+ static int margin_pose(float gap[2],unsigned *ends,unsigned *swept)
+ {
+@@ -420,6 +420,13 @@
+         return "RISE_POSE";
+     if (k<=200U && lean<22*DEG) return "RISE_MOVED";
+     if (k>420U && lean>24*DEG) return "RISE_STALL";
++    /* The rolling handoff on a rear rise needs a measured lift through
++       the intermediate angles. A static pose alone cannot qualify. */
++    if (rise.rising_samples<10U) {
++        if (k>200U && lean>10*DEG && lean<32*DEG && rise.direction*a->wy<-.45f)
++            ++rise.rising_samples;
++        else rise.rising_samples=0;
++    }
+     if (lean<20*DEG) rise.lifted=1;
+     if (rise.lifted && support_pair(&sample,.005f,0)) return "RISE_FALL";
+     /* When both sides show similar overtravel at opposite stops,
+@@ -493,16 +500,27 @@
+         onset-=rise_limit(( -2.4f-rise.rate)*1.25f,1.8f);
+     if (rise.direction>0 && mean>22.f)
+         onset-=rise_limit((mean-22.f)*.25f,1.25f);
+-    /* Catch a fast rearward swing before crossing vertical. Blend
+-       in over 10 degrees. The same shaft torque and rate trips apply. */
+-    if (rise.direction>0 && lean<14*DEG && rise.rate< -3.15f && rise.speed>12.f) {
+-        float w=rise_limit((14*DEG-lean)/(10*DEG),1.f);
+-        wheel+=w*rise_limit(.32f*(rise.rate+3.15f),.48f);
+-    }
+-    /* Ease the speed term while rolling beyond upright. */
+-    if (rise.direction>0 && rise.speed>6.f && lean< -7*DEG) {
+-        float approach=rise_limit((-7*DEG-lean)/(10*DEG),1.f);
+-        wheel-=approach*rise_limit(.020f*(rise.speed-6.f),.21f);
++    /* A speed envelope tied to the distance to upright limits the
++       incoming pitch rate without reducing the initial lifting effort. */
++    if (rise.lifted && lean<18*DEG && rise.direction*rise.speed>4.f) {
++        float fast=-rise.direction*rise.rate;
++        float near=rise_limit((18*DEG-lean)/(10*DEG),1.f);
++        float target=1.00f+6.25f*fmaxf(lean,0.f);
++        if (fast>target)
++            wheel-=rise.direction*near*rise_limit(.36f*(fast-target),.90f);
++        /* Residual drive while crossing vertical: the wheels run up
++           together while angular velocity increases towards the fall.
++           Use the unfiltered IMU and wheel samples against their lags. */
++        if (lean<9*DEG && fast>1.1f) {
++            float run=rise.direction*(mean+a->wy-rise.speed);
++            float swing=rise.direction*(rise.rate-a->wy);
++            if (run>.18f && swing>.025f)
++                wheel-=rise.direction*rise_limit(fminf(2.10f*(run-.18f),13.f*(swing-.025f)),1.65f);
++        }
++        if (lean< -3*DEG) {
++            float cross=rise_limit((-3*DEG-lean)/(8*DEG),1.f);
++            wheel-=rise.direction*cross*rise_limit(.023f*(rise.direction*rise.speed-4.f),.28f);
++        }
+     }
+     /* Preload with a longer leg, then pull the legs in as wheel torque
+        rises (422..484 ms). Return to the capture posture at 720..920 ms. */
+@@ -513,9 +531,15 @@
+     if (k>360U) posture+=(62.f-posture)*rise_limit((k-360U)/100.f,1.f);
+     /* Temporary fore/aft hip bias through capture. Fade to the
+        normal loaded stance as the wheels slow. */
+-    if (rise.direction>0 && rise.speed>4.f && lean<4*DEG) {
++    if (rise.direction*rise.speed>3.f && lean<4*DEG) {
+         float blend=rise_limit((4*DEG-lean)/(16*DEG),1.f);
+-        offset=blend*rise_limit(.008f*(rise.speed-4.f),5*DEG);
++        offset=rise.direction*blend*rise_limit(.009f*(rise.direction*rise.speed-3.f),5*DEG);
++    }
++    /* Integrate only during late capture. Bound the slew even if a wheel
++       is slipping and discard the offset at the end of this attempt. */
++    if (k>720U) {
++        rise.shift=rise_limit(rise.shift+DT*.040f*rise_limit(rise.speed,6.f),5*DEG);
++        offset+=rise.shift;
+     }
+     for (n=0;n<N;n+=3) {
+         int j;
+@@ -527,7 +551,8 @@
+             float sign=j==n ? 1.f : -1.f;
+             float q=sign*sample.pos[j], dq=sign*sample.vel[j];
+             float target=(posture-sign*rise.direction*(1.f-fold))*DEG-sign*offset;
+-            float margin=q+.028f*dq-76*DEG;
++            /* Account for drive lag before the joint reaches the stop. */
++            float margin=q+.032f*dq-75*DEG;
+             /* Leave 150 ms to settle after a full-extension fold. */
+             float t, blend=(rise.end_mask || rise.margin) ? fminf(1.f,k/125.f) :
+                            (k<150U ? k/150.f : 1.f);
+@@ -575,7 +600,7 @@
+             if (fabsf(dq)>1.5f) quiet=slow=0;
+             if (q<56*DEG || q>75*DEG) slow=0;
+             /* Extra torque is only available in the direction away from
+-               the upper stop, using a 28 ms travel prediction. */
++               the upper stop, using a 32 ms travel prediction. */
+             if (k>=200U && q>60*DEG && margin>0.f) {
+                 t-=rise_limit(15.f*margin,1.4f);
+                 t=fmaxf(t,rise.direction>0 ? -2.40f : -2.85f);
+@@ -641,11 +666,12 @@
+         fabsf(a->wy)<.45f && fabsf(a->wx)<.55f && fabsf(a->wz)<.55f)
+         ++rise.upright;
+     else rise.upright=0;
+-    /* Forward rise: a small static load offset may keep BOTH wheels
++    /* Both directions: a small static load offset may keep BOTH wheels
+        rolling even after the chassis has settled. Require 100 ms of
+        coherent motion and low body rates before passing to balance.
+        Keep the normal startup pose check and the original deadline. */
+-    if (rise.direction>0 && k>=930U && rise.lifted && slow &&
++    if (k>=930U && rise.lifted && slow &&
++        (rise.direction>0 || rise.rising_samples>=10U) &&
+         sample.vel[LW]*sample.vel[RW]>0.f && fabsf(sample.vel[LW]-sample.vel[RW])<1.5f &&
+         fabsf(a->pitch)<8*DEG && fabsf(a->roll)<4*DEG &&
+         fabsf(a->wy)<.25f && fabsf(a->wx)<.35f && fabsf(a->wz)<.35f)
+--- R40_User/stand.c
++++ R41_User/stand.c
+@@ -844,12 +844,12 @@
+     log_write(buf);
+ 
+     snprintf(buf,sizeof(buf),
+-        "[R40_JUMP] ch5=%u phase=%u why=%s count=%u push_ms=%u tuck_ms=%u reach_ms=%u prep_bad=%u ready=%u last_prep=%s crouch_mm=%d prep_mask=%u\r\n",
++        "[R41_JUMP] ch5=%u phase=%u why=%s count=%u push_ms=%u tuck_ms=%u reach_ms=%u prep_bad=%u ready=%u last_prep=%s crouch_mm=%d prep_mask=%u\r\n",
+         (unsigned)(rc_ok?rc_frame.ch[4]:0),bal.jump.phase,jump_reason,jump_count,
+         2U*jump_last.push,2U*jump_last.tuck,2U*jump_last.reach,bal.jump.bumps,bal.jump.ready,prep_result,(int)(bal.jump.crouch*1000.f),bal.jump.prep_mask);
+     log_write(buf);
+     snprintf(buf,sizeof(buf),
+-        "[R40_TAKEOFF] n=%u cut=%s stage=%u min_mv=%u dl_mm_s=%d pkP10=%d preP10=%d preWy100=%d reqV=%d inV=%d outV=%d\r\n",
++        "[R41_TAKEOFF] n=%u cut=%s stage=%u min_mv=%u dl_mm_s=%d pkP10=%d preP10=%d preWy100=%d reqV=%d inV=%d outV=%d\r\n",
+         jump_count,jump_last.cut ? jump_last.cut:"NONE",jump_last.stage,jump_last.min_mv,
+         (int)(jump_last.dl*1000.f),(int)(jump_last.peak_pitch*(10.f/DEG)),
+         (int)(jump_last.pitch*(10.f/DEG)),(int)(jump_last.rate*100.f),
+@@ -865,7 +865,7 @@
+         (state==MONITOR && fabsf(sample.imu.pitch)>24*DEG))) {
+         int valid=state==READY && rest_valid;
+         snprintf(buf,sizeof(buf),
+-            "[R40_GATE] ms=%lu why=%s low_ms=%u need_ms=%u gap_valid=%d gap10=%d,%d P10=%d R10=%d calm=%u "
++            "[R41_GATE] ms=%lu why=%s low_ms=%u need_ms=%u gap_valid=%d gap10=%d,%d P10=%d R10=%d calm=%u "
+             "ch2=%u ch3=%u ch4=%u gyro100=%d,%d,%d qd100=%d,%d,%d,%d q10=%d,%d,%d,%d L10=%d,%d end=%u sweep=%u still_ms=%u hint=%u\r\n",
+             (unsigned long)now,reason,2U*rise.low_ticks,2U*rise_dwell(),valid,
+             valid?(int)(rest_gap[0]*10000.f):0,valid?(int)(rest_gap[1]*10000.f):0,
+@@ -882,7 +882,7 @@
+     if (!hot && last_stop.why[0]) {
+         const Sample *s=&last_stop.s;
+         snprintf(buf,sizeof(buf),
+-            "[R40_LAST] ms=%lu why=%s rise_ms=%u contact_ms=%u P10=%d R10=%d wy100=%d "
++            "[R41_LAST] ms=%lu why=%s rise_ms=%u contact_ms=%u P10=%d R10=%d wy100=%d "
+             "q10=%d,%d,%d,%d w100=%d,%d off=%u handoff=%u hold_ms=%lu phase=%u prep_bad=%u\r\n",
+             (unsigned long)last_stop.at,last_stop.why,2U*last_stop.ticks,2U*last_stop.contact,
+             (int)(s->imu.pitch*(10.f/DEG)),(int)(s->imu.roll*(10.f/DEG)),(int)(100.f*s->imu.wy),
+@@ -893,7 +893,7 @@
+         log_write(buf);
+     }
+     snprintf(buf,sizeof(buf),
+-        "[R40] ms=%lu rc=%d ch2=%u ch4=%u v=%d w=%d x=%d ref=%d trim=%d comp=%d "
++        "[R41] ms=%lu rc=%d ch2=%u ch4=%u v=%d w=%d x=%d ref=%d trim=%d comp=%d "
+         "active=%d anchor=%d park=%u catch=%u imu=%u tol=%u why=%s "
+         "req=%d,%d,%d,%d,%d,%d tqraw=%u,%u,%u,%u,%u,%u age=%lu,%lu,%lu,%lu,%lu,%lu\r\n",
+         (unsigned long)now,rc_ok,(unsigned)(rc_ok?rc_frame.ch[1]:0),
+@@ -938,7 +938,7 @@
+ #endif
+ }
+ 
+-static void control_step(uint32_t now)
++static void step(uint32_t now)
+ {
+     static unsigned cycles, stalled;
+     static uint32_t previous;
+@@ -1153,7 +1153,14 @@
+ #endif
+         /* Hips are already carrying weight after self-righting. */
+         cycles=rise.active ? 10U : 0U;
+-        if (rise.active) bal.rise_bias=rise.align_bias;
++        if (rise.active) {
++            bal.rise_bias=rise.align_bias;
++            /* Ignore small corrections and preserve the verified encoder
++               alignment when available. Neither alters measured angles. */
++            if (fabsf(rise.shift)>1.f*DEG && rise.align_bias==0.f)
++                bal.rise_bias=-rise_limit(.80f*rise.shift,2.5f*DEG);
++            bal.rise_hold=1U;
++        }
+         if (rise.active) rise_handoff=rise.upright>=25U ? 1U : 2U;
+         memset(&rise,0,sizeof(rise));
+         started=now; state=HOLD; indicator=LED_HOLD; reason="STAND";
+@@ -1381,14 +1388,6 @@
+     }
+ }
+ 
+-static void step(uint32_t now)
+-{
+-    control_step(now);
+-    lights_wait_hint(!hot && indicator==LED_WAIT && arm_switch==RC_LOW &&
+-                     (state==MONITOR || state==READY) && fabsf(sample.imu.pitch)>24*DEG ?
+-                     wait_hint : 0U,now);
+-}
+-
+ static int calibrate_at_boot(void)
+ {
+     int result;
+--- R40_User/stand.h
++++ R41_User/stand.h
+@@ -145,6 +145,7 @@
+     float length[2], tilt[2], speed, path, yaw;
+ #ifdef FULL_DEMO
+     float rise_bias;
++    unsigned rise_hold;
+     int fade_rise_bias;
+ #endif
+ #ifdef FIXED_R10

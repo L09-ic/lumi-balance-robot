@@ -28,7 +28,11 @@ def posture(ctx, plant, sign, case):
     lib.inject_acc(-math.sin(pitch),math.cos(pitch)*math.sin(roll),math.cos(pitch)*math.cos(roll))
     assert rig.tick(170,host.LOW)==host.READY
     assert not lib.enabled_hips() and not lib.enabled_hubs()
-    if case in ('valid','changed'):
+    # R37 conditionally accepts these two stationary FRONT fixtures.
+    # R33-R36 and rear starts retain the original rejection assertions.
+    extra=(sign>0 and case in ('too_steep','side') and
+           'static unsigned rise_dwell(' in (host.FULL_USER/'self_right.h').read_text(encoding='utf8'))
+    if case in ('valid','changed') or extra:
         assert rig.color()==host.BLUE and rig.one(host.HIGH)==host.ENABLING
         if case=='changed':
             s[7]=1.

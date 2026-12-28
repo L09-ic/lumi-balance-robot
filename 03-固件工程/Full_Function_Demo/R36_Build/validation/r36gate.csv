@@ -1,0 +1,15 @@
+mode,case,result
+passive,roll,WAIT_ROLL
+passive,tilt,WAIT_GROUND
+passive,hip,WAIT_HIP
+passive,rate,WAIT_GYRO
+passive,gravity,WAIT_GRAVITY
+passive,stick,WAIT_STICK
+passive,edge,WAIT_STICK
+passive,early,WAIT_STILL
+passive,ack,RISE_STICK
+squat,pitch_rate,STAND
+squat,height_cmd,STAND
+squat,trim_hold,STAND
+squat,trim_return,STAND
+squat,off,CH6

@@ -31,6 +31,18 @@ static inline ImuFault attitude_accel_check(float g2,float az,float pitch,float 
         return IMU_OK;
     }
     if (imu_diag.rising && fault!=IMU_OK) {
+        /* A resting steep front start can put Z just below 0.2 g
+           during initial hip loading. Only bridge one isolated positive-Z
+           excursion inside the confirmed front fold envelope. */
+        if (imu_diag.front_fold && pitch>=1.20f && pitch<69.5f*DEG &&
+            fabsf(roll)<.15f && fault==IMU_AXIS && az>.16f &&
+            imu_diag.acc[0]<-.55f && fabsf(imu_diag.acc[1])<.12f &&
+            g2>.34f && g2<1.6f && !imu_diag.gyro_only &&
+            fabsf(imu_diag.acc[0]*cosf(pitch)+az*sinf(pitch))<.12f) {
+            ++imu_diag.gyro_only;
+            ++imu_diag.shock_ticks;
+            return IMU_OK;
+        }
         if (imu_diag.gyro_only>=(fabsf(pitch)<.35f?55U:imu_diag.rear_fold?35U:20U) || !(fabsf(pitch)<1.20f && fabsf(roll)<.25f))
             return fault;
         ++imu_diag.gyro_only;
@@ -90,6 +102,7 @@ static inline void attitude_update(Attitude *v,const float a[3],float g2)
     float gravity[3];
     /* During the bounded righting manoeuvre, translational acceleration
        corrupts the gravity reference. Freeze bias learning until handoff. */
+    if (imu_diag.rising) pitch+=imu_diag.front_trim;
     if (imu_diag.gyro_only || imu_diag.rising || imu_diag.jumping) {
         v->pitch=pitch;
         v->roll=roll;

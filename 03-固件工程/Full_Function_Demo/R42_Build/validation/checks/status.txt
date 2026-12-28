@@ -1,0 +1,6 @@
+verify_full_state 0
+verify_motion_cmd 0
+verify_full_r23_guards 0
+verify_tof 0
+verify_full_control 0
+verify_full_r27_limits 0

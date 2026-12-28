@@ -1,0 +1,282 @@
+--- R37_User/main.c
++++ R38_User/main.c
+@@ -76,7 +76,7 @@
+     MX_FDCAN2_Init();
+ 
+     SBUS_Start();
+-    printf("\r\nFULL_FUNCTION_DEMO R37 | CH5 jump | R41 balance + motion + ToF | FreeRTOS | CH6 arm | DMA %p\r\n",
++    printf("\r\nFULL_FUNCTION_DEMO R38 | CH5 jump | R41 balance + motion + ToF | FreeRTOS | CH6 arm | DMA %p\r\n",
+            SBUS_GetRxBuffer());
+     printf("TOF: front=UART7/PE7 rear=USART10/PE2 115200 8N1; warning in all states except TRIPPED/STOP\r\n");
+     if ((uint32_t)SBUS_GetRxBuffer() < 0x24000000U ||
+--- R37_User/self_right.h
++++ R38_User/self_right.h
+@@ -4,7 +4,8 @@
+ /* Private to stand.c. All times are 2 ms control ticks except wall-clock
+    deadlines. A low switch qualifies a single attempt, never a high retry. */
+ typedef struct {
+-    int paused_motor;
++    unsigned end_mask;
++    int paused_motor, paused_pair;
+     uint32_t paused_at;
+     unsigned paused, clean_needed;
+     unsigned low_ticks, calm, ticks, upright, rolling, contact_ticks, waiting, ready;
+@@ -31,12 +32,44 @@
+    Do not use this test in HOLD or to authorize wheel push. */
+ static const char *rise_wait="WAIT_STILL";
+ static int rest_valid, rest_motor, rest_extra;
++static unsigned rest_end;
++static int rest_pair;
++
++/* At the extension stop an encoder can read slightly past the CAD
++   endpoint. Only project the contact calculation, never motor feedback.
++   A short or swept companion link cannot explain this discrepancy. */
++static unsigned end_geometry(Sample *pose)
++{
++    int n,j;
++    unsigned mask=0;
++    for (n=0;n<N;n+=3) {
++        float qa=pose->pos[n], qe=-pose->pos[n+1];
++        float amin=(rise.end_mask & (1U<<n)) ? 26*DEG : 25*DEG;
++        float emin=(rise.end_mask & (1U<<(n+1))) ? 26*DEG : 25*DEG;
++        if (qa>amin && qe>emin) continue;
++        if (!(qa>22.5f*DEG && qe>22.5f*DEG && qa<41*DEG && qe<41*DEG)) return 0;
++        for (j=n;j<n+2;j++) {
++            float sign=j==n ? 1.f : -1.f;
++            if (sign*pose->pos[j]<=(j==n ? amin:emin)) {
++                mask|=1U<<j;
++                pose->pos[j]=sign*26.743f*DEG;
++            }
++        }
++    }
++    return mask;
++}
++
++static int long_pair(void)
++{
++    return (sample.pos[LA]<36*DEG && -sample.pos[LE]<36*DEG) ||
++           (sample.pos[RA]<36*DEG && -sample.pos[RE]<36*DEG);
++}
+ 
+ /* A front rest outside the ordinary window must stay still for 180 ms.
+    The LED and the edge use the same qualification. */
+ static unsigned rise_dwell(void)
+ {
+-    return rise.extended ? 90U : 50U;
++    return rise.extended ? 90U : rise.end_mask ? 80U : 50U;
+ }
+ static float rest_gap[2];
+ static int parked_check(int transient)
+@@ -45,9 +78,9 @@
+     float gravity=transient ? .12f : .09f;
+     const Attitude *a=&sample.imu;
+     float pitch=fabsf(a->pitch),near_gap,other_gap;
+-    float hip=transient ? (a->pitch>0.f ? .60f:.56f) : .45f;
++    float hip=transient ? (a->pitch>0.f || long_pair() || rise.end_mask ? .60f:.56f) : .45f;
+     int i,dir;
+-    rest_valid=rest_extra=0; rest_motor=-1;
++    rest_valid=rest_extra=0; rest_end=0; rest_motor=-1; rest_pair=0;
+     rise_wait="WAIT_STICK";
+     if (!sticks_centered()) {
+         /* A small stick excursion may pause LOW only. Edge and ACK are strict. */
+@@ -66,9 +99,16 @@
+           fabsf(imu_diag.acc[1])<.16f &&
+           fabsf(imu_diag.acc[2]-cosf(a->pitch))<gravity)) return 0;
+     for (i=0;i<N;i++) {
+-        if (transient && a->pitch<0.f && fabsf(sample.vel[i])>=(i%3==2 ? 2.0f : .45f)) {
+-            if (rest_motor>=0) return 0;
+-            rest_motor=i;
++        if (transient && (a->pitch<0.f || rise.end_mask) && fabsf(sample.vel[i])>=(i%3==2 ? 2.0f : .45f)) {
++            if (rest_motor==-1) rest_motor=i;
++            else {
++                /* One short pair of passive hip reports may pause LOW.
++                   Never count a wheel, a third motor or a second frame. */
++                if (rest_pair || !long_pair() || rest_motor%3==2 || i!=rest_motor+3 ||
++                    driver[i].tick!=driver[rest_motor].tick ||
++                    !(fabsf(sample.vel[rest_motor])<.54f && fabsf(sample.vel[i])<.54f)) return 0;
++                rest_pair=1;
++            }
+         }
+         if (!(fabsf(sample.vel[i])<(i%3==2 ? (transient?2.4f:2.f) : hip))) {
+             rise_wait=i%3==2 ? "WAIT_WHEEL" : "WAIT_HIP";
+@@ -77,13 +117,26 @@
+     }
+     rise_wait="WAIT_LINKAGE";
+     dir=parked_gaps(&sample,rest_gap);
+-    if (!dir) return 0;
++    if (!dir || rise.end_mask) {
++        Sample pose=sample;
++        rest_end=end_geometry(&pose);
++        if (rest_end) dir=parked_gaps(&pose,rest_gap);
++        if (!dir) return 0;
++    }
+     rest_valid=1;
+     /* Both kinematic chains must solve. The lowest drive tire must
+        coincide with the support plane, the other may be above it. */
+     near_gap=fmaxf(rest_gap[0],rest_gap[1]);
+     other_gap=fminf(rest_gap[0],rest_gap[1]);
+     rise_wait="WAIT_GROUND";
++    if (rest_end) {
++        if (!(pitch>50*DEG && pitch<66*DEG && fabsf(a->roll)<6*DEG &&
++              fabsf(near_gap)<.012f && other_gap>=-.095f)) return 0;
++        rise_wait="WAIT_GRAVITY";
++        if (!(fabsf(imu_diag.acc[0]+sinf(a->pitch))<.05f &&
++              fabsf(imu_diag.acc[1]-cosf(pitch)*sinf(a->roll))<.05f &&
++              fabsf(imu_diag.acc[2]-cosf(pitch)*cosf(a->roll))<.05f)) return 0;
++    }
+     /* A folded leg opposite a swept leg can put the unloaded tire
+        105 mm above the plane. The extra range requires a much tighter
+        contact fit, low roll and a valid, stationary gravity vector. */
+@@ -134,26 +187,28 @@
+         (rise.paused || (rise.low_ticks>=8U && rise.calm>=rise.clean_needed))) {
+         const char *why=rise_wait;
+         int same=parked_check(1);
+-        unsigned budget=same>0 ? 8U : 1U;
+-        if (same<0 && rise.paused && rest_motor>=0 && rise.paused_motor==rest_motor &&
++        unsigned budget=same>0 && !rest_end ? 8U : ((rest_end || long_pair()) && rest_motor==-1 ? 2U:1U);
++        if ((same<0 || rest_end) && rise.paused && rest_motor>=0 && rise.paused_motor==rest_motor && rise.paused_pair==rest_pair &&
+             driver[rest_motor].tick==rise.paused_at && now-rise.paused_at<=16U &&
+             fabsf(sample.imu.wx)<.22f && fabsf(sample.imu.wy)<.22f && fabsf(sample.imu.wz)<.22f &&
+             fabsf(imu_diag.acc[0]+sinf(sample.imu.pitch))<.09f &&
+             fabsf(imu_diag.acc[2]-cosf(sample.imu.pitch))<.09f) budget=9U;
+         rise_wait=why;
+-        if (same && !rest_extra && same==rise.direction && rise.paused<budget) {
++        if (same && !rest_extra && rest_end==rise.end_mask && same==rise.direction && rise.paused<budget) {
+             if (!rise.paused) {
+                 rise.low_ticks-=2U;
+-                rise.paused_motor=rest_motor;
++                rise.paused_motor=rest_motor; rise.paused_pair=rest_pair;
+                 if (rest_motor>=0) rise.paused_at=driver[rest_motor].tick;
+             }
+             ++rise.paused;
+             rise.calm=0;
+-            rise.clean_needed=same>0 && rise.paused>1U ? 14U:8U;
++            rise.clean_needed=((same>0 || long_pair() || rest_end) && rise.paused>1U) || rest_pair ? 14U:8U;
+             return 0;
+         }
+     }
+-    if (!dir || !rc_ok || dir!=rise.direction || rest_extra!=rise.extended) {
++    if (!dir || !rc_ok || dir!=rise.direction || rest_extra!=rise.extended ||
++        rest_end!=rise.end_mask) {
++        rise.end_mask=dir ? rest_end : 0U;
+         rise.extended=dir && rest_extra;
+         rise.low_ticks=rise.calm=rise.paused=0;
+         rise.clean_needed=8U;
+@@ -201,16 +256,17 @@
+     if (k>420U && lean>24*DEG) return "RISE_STALL";
+     if (lean<20*DEG) rise.lifted=1;
+     if (rise.lifted && support_pair(&sample,.005f,0)) return "RISE_FALL";
+-    /* During the front fold compare two independent pitch estimates.
++    /* During a front or long-leg rear fold compare two independent pitch estimates.
+        First, linearize the initial tire/idler contact error. Do not
+        assume the floor is level from geometry alone. */
+-    if (!k && rise.direction>0 && fabsf(a->roll)<2*DEG) {
++    if (!k && (rise.direction>0 || long_pair()) && fabsf(a->roll)<2*DEG) {
+         Sample probe=sample;
+         float gap[2], low=fmaxf(rest_gap[0],rest_gap[1]);
++        if (rest_end) (void)end_geometry(&probe);
+         probe.imu.pitch+=.01f;
+-        if (fabsf(low)<.008f && support_gaps(&probe,gap)==1) {
++        if (fabsf(low)<.008f && support_gaps(&probe,gap)==rise.direction) {
+             float slope=(fmaxf(gap[0],gap[1])-low)*100.f;
+-            if (slope<-.08f) rise.hint=-low/slope;
++            if (slope*rise.direction<-.08f) rise.hint=-low/slope;
+         }
+     }
+     /* Integrate horizontal specific force over the whole rest-to-rest
+@@ -272,10 +328,20 @@
+             float q=sign*sample.pos[j], dq=sign*sample.vel[j];
+             float target=(posture-sign*rise.direction*(1.f-fold))*DEG-sign*offset;
+             float margin=q+.028f*dq-76*DEG;
+-            float t, blend=k<150U ? k/150.f : 1.f;
++            /* Leave 150 ms to settle after a full-extension fold. */
++            float t, blend=rise.end_mask ? fminf(1.f,k/125.f) :
++                           (k<150U ? k/150.f : 1.f);
+             if (!k) rise.initial[j]=q;
+             t=9.f*(rise.initial[j]+blend*(target-rise.initial[j])-q)-.21f*dq;
+-            if (!(q>25*DEG && q<86*DEG && fabsf(dq)<19.f)) return "RISE_HIP";
++            if (!(q<86*DEG && fabsf(dq)<19.f)) return "RISE_HIP";
++            if (!(q>25*DEG)) {
++                /* Only the qualifying joint can start outside the passive
++                   range. Fold inward with no wheel push. Fail if stuck. */
++                if (!(rise.end_mask & (1U<<j)) || !(q>22.5f*DEG) ||
++                    k>=100U || q<rise.initial[j]-1*DEG) return "RISE_HIP";
++            }
++            if ((rise.end_mask & (1U<<j)) && q<27.5f*DEG && k<100U)
++                t=fmaxf(t,0.f);
+             if (k>=200U && !(q>27.5f*DEG && q<83.5f*DEG)) return "RISE_TRAVEL";
+             if (k>=190U && k<=200U &&
+                 (fabsf(q-target)>8*DEG || fabsf(dq)>1.7f)) aligned=0;
+@@ -310,7 +376,7 @@
+                 Sample probe=sample;
+                 float correction=rise_limit(.75f*rise.hint+.25f*avg,1.8f*DEG);
+                 probe.imu.pitch+=correction;
+-                if (support_pair(&probe,.016f,1)==1) rise.trim=correction;
++                if (support_pair(&probe,.016f,1)==rise.direction) rise.trim=correction;
+             }
+         }
+         if (k==200U && rise.ready<5U) {
+--- R37_User/stand.c
++++ R38_User/stand.c
+@@ -844,12 +844,12 @@
+     log_write(buf);
+ 
+     snprintf(buf,sizeof(buf),
+-        "[R37_JUMP] ch5=%u phase=%u why=%s count=%u push_ms=%u tuck_ms=%u reach_ms=%u prep_bad=%u ready=%u last_prep=%s crouch_mm=%d prep_mask=%u\r\n",
++        "[R38_JUMP] ch5=%u phase=%u why=%s count=%u push_ms=%u tuck_ms=%u reach_ms=%u prep_bad=%u ready=%u last_prep=%s crouch_mm=%d prep_mask=%u\r\n",
+         (unsigned)(rc_ok?rc_frame.ch[4]:0),bal.jump.phase,jump_reason,jump_count,
+         2U*jump_last.push,2U*jump_last.tuck,2U*jump_last.reach,bal.jump.bumps,bal.jump.ready,prep_result,(int)(bal.jump.crouch*1000.f),bal.jump.prep_mask);
+     log_write(buf);
+     snprintf(buf,sizeof(buf),
+-        "[R37_TAKEOFF] n=%u cut=%s stage=%u min_mv=%u dl_mm_s=%d pkP10=%d preP10=%d preWy100=%d reqV=%d inV=%d outV=%d\r\n",
++        "[R38_TAKEOFF] n=%u cut=%s stage=%u min_mv=%u dl_mm_s=%d pkP10=%d preP10=%d preWy100=%d reqV=%d inV=%d outV=%d\r\n",
+         jump_count,jump_last.cut ? jump_last.cut:"NONE",jump_last.stage,jump_last.min_mv,
+         (int)(jump_last.dl*1000.f),(int)(jump_last.peak_pitch*(10.f/DEG)),
+         (int)(jump_last.pitch*(10.f/DEG)),(int)(jump_last.rate*100.f),
+@@ -865,21 +865,24 @@
+         (state==MONITOR && fabsf(sample.imu.pitch)>24*DEG))) {
+         int valid=state==READY && rest_valid;
+         snprintf(buf,sizeof(buf),
+-            "[R37_GATE] ms=%lu why=%s low_ms=%u need_ms=%u gap_valid=%d gap10=%d,%d P10=%d R10=%d calm=%u "
+-            "ch2=%u ch3=%u ch4=%u gyro100=%d,%d,%d qd100=%d,%d,%d,%d\r\n",
++            "[R38_GATE] ms=%lu why=%s low_ms=%u need_ms=%u gap_valid=%d gap10=%d,%d P10=%d R10=%d calm=%u "
++            "ch2=%u ch3=%u ch4=%u gyro100=%d,%d,%d qd100=%d,%d,%d,%d q10=%d,%d,%d,%d L10=%d,%d end=%u\r\n",
+             (unsigned long)now,reason,2U*rise.low_ticks,2U*rise_dwell(),valid,
+             valid?(int)(rest_gap[0]*10000.f):0,valid?(int)(rest_gap[1]*10000.f):0,
+             (int)(sample.imu.pitch*(10.f/DEG)),(int)(sample.imu.roll*(10.f/DEG)),rise.calm,
+             (unsigned)rc_frame.ch[1],(unsigned)rc_frame.ch[2],(unsigned)rc_frame.ch[3],
+             (int)(sample.imu.wx*100),(int)(sample.imu.wy*100),(int)(sample.imu.wz*100),
+             (int)(sample.vel[LA]*100),(int)(sample.vel[LE]*100),
+-            (int)(sample.vel[RA]*100),(int)(sample.vel[RE]*100));
++            (int)(sample.vel[RA]*100),(int)(sample.vel[RE]*100),
++            (int)(sample.pos[LA]*10/DEG),(int)(sample.pos[LE]*10/DEG),
++            (int)(sample.pos[RA]*10/DEG),(int)(sample.pos[RE]*10/DEG),
++            monitor_length(LA,now),monitor_length(RA,now),rise.end_mask);
+         log_write(buf);
+     }
+     if (!hot && last_stop.why[0]) {
+         const Sample *s=&last_stop.s;
+         snprintf(buf,sizeof(buf),
+-            "[R37_LAST] ms=%lu why=%s rise_ms=%u contact_ms=%u P10=%d R10=%d wy100=%d "
++            "[R38_LAST] ms=%lu why=%s rise_ms=%u contact_ms=%u P10=%d R10=%d wy100=%d "
+             "q10=%d,%d,%d,%d w100=%d,%d off=%u handoff=%u hold_ms=%lu phase=%u prep_bad=%u\r\n",
+             (unsigned long)last_stop.at,last_stop.why,2U*last_stop.ticks,2U*last_stop.contact,
+             (int)(s->imu.pitch*(10.f/DEG)),(int)(s->imu.roll*(10.f/DEG)),(int)(100.f*s->imu.wy),
+@@ -890,7 +893,7 @@
+         log_write(buf);
+     }
+     snprintf(buf,sizeof(buf),
+-        "[R37] ms=%lu rc=%d ch2=%u ch4=%u v=%d w=%d x=%d ref=%d trim=%d comp=%d "
++        "[R38] ms=%lu rc=%d ch2=%u ch4=%u v=%d w=%d x=%d ref=%d trim=%d comp=%d "
+         "active=%d anchor=%d park=%u catch=%u imu=%u tol=%u why=%s "
+         "req=%d,%d,%d,%d,%d,%d tqraw=%u,%u,%u,%u,%u,%u age=%lu,%lu,%lu,%lu,%lu,%lu\r\n",
+         (unsigned long)now,rc_ok,(unsigned)(rc_ok?rc_frame.ch[1]:0),
+@@ -1107,7 +1110,7 @@
+             return;
+         }
+         if (rise.active) {
+-            if (parked_side()!=rise.direction || (rest_extra && !rise.extended)) { stop("RISE_START",now); return; }
++            if (parked_side()!=rise.direction || (rest_extra && !rise.extended) || (rest_end & ~rise.end_mask)) { stop("RISE_START",now); return; }
+             state=RISING; started=now; reason=rise.direction>0?"RISE_FRONT":"RISE_REAR";
+             indicator=LED_WAIT;
+         }

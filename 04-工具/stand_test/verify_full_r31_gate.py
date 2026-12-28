@@ -4,8 +4,8 @@ from pathlib import Path
 from verify_full_r25 import host, init, model, plant_sample, RISING
 
 
-def replay(dll, p, case):
-    side = -1 if case == 'rear' else 1
+def replay(dll, p, case, rear_lift=False):
+    side = -1 if rear_lift or case == 'rear' else 1
     H = host.HIGH
     with tempfile.TemporaryDirectory(dir=dll.parent.parent) as folder:
         ctx = host.Context(Path(folder), dll, None, None, None, None)
@@ -27,25 +27,36 @@ def replay(dll, p, case):
             assert rig.tick(150,H) == RISING
             pose(host.Sample(*plant_sample(init(p, side, .166, settle=0))))
             assert rig.tick(100,H) == RISING, rig.status()
+            if rear_lift:
+                # Vary only the measured lift preceding the original R31 test.
+                for k in range(10):
+                    mid = host.stance(125)
+                    mid[12] = (-26. + .2*k)*host.DEG
+                    mid[15] = 1.75
+                    if case=='partial' and not k: mid[15] = .1
+                    if case=='broken' and k==5: mid[15] = 0.
+                    if case=='wrong': mid[15] = -1.
+                    pose(mid)
+                    assert rig.one(H)==RISING,rig.status()
             s = host.stance(125)
             s[12] = (-8.5 if case == 'lean' else -6)*host.DEG*side
             s[8] = s[11] = 4.*side
             if case == 'split': s[11] = 1.8
-            if case == 'reverse': s[11] = -4.
+            if case == 'reverse': s[11] = -4.*side
             if case == 'fast': s[11] = s[8] = 5.3
             if case == 'hip': s[6] = 1.8
             if case == 'extended': host.set_hips(s,50,-50,50,-50)
             pose(s)
-            assert rig.tick(705,H) == RISING, (case,rig.status())
+            assert rig.tick(695 if rear_lift else 705,H) == RISING, (case,rig.status())
             if case in ('low','link','drive','stick'):
                 if case == 'stick': lib.rc_set(2,1500)
                 assert rig.one(host.LOW if case=='low' else H,
                                {'link':46,'drive':4}.get(case,host.ERR)) == host.TRIPPED
             elif case in ('rolling','break'):
                 if case == 'break':
-                    s[11] = -4.
+                    s[11] = -4.*side
                     assert rig.one(H) == RISING
-                    s[11] = 4.
+                    s[11] = 4.*side
                     assert rig.tick(49,H) == RISING
                 else:
                     assert rig.tick(23,H) == RISING, rig.status()

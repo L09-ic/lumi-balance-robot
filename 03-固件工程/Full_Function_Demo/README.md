@@ -1,6 +1,56 @@
-# 全功能 R35 中低速直行跳跃（已编译，未烧录）
+# 全功能 R42 原地跳高度与巡航跳跃（已编译，未烧录）
 
-R34 已实测。R35 中低速直行跳跃已编译，未烧录。CH5 支持前后直行至约 2.1 m/s，预蹲逐渐收掉加速度，修正长延迟下提前判落地。仿真速度扫描 64/64，加速中触发 60/60。高摩擦松杆后 20/60 组末段仍有摆动，长延迟 27/108 组未获准蹬伸。待实机从 150 mm、0.5 m/s 空场直行开始核对。
+用户反馈移动中拨高 CH5 后会下蹲再缓慢恢复，主要希望中速巡航起跳。R42 对原地跳加深预蹲，按伸腿反馈选择蹬伸行程和空中收腿深度。直线巡航增加抗短时振动的准备判定，支持最高约 2.6 m/s 的跳跃指令。常规两组原地跳模型的双轮离地间隙提高约 22 mm，0.8 至 2.6 m/s 巡航扫描 56/56。R42 已编译核验，未烧录。
+
+[操作与验证](../../docs/全功能R42验证.md) · [R42 HEX](R42_Build/Full_Function_Demo/Full_Function_Demo.hex) · [Keil 工程](R42_Build/Full_Function_Demo.uvprojx) · [776 组对照](R42_Build/validation/jump_compare.csv) · [源码差异](R42_Build/R42_changes.diff)
+
+# 全功能 R41 倒地起身与平衡接管（已编译，未烧录）
+
+R40 已烧录，用户确认长腿蓝灯就绪通过，偶发起身超调或接近站稳时失能。R41 取消橙灯白点诊断，保留原状态灯、前后测距提示及串口。前后倒均调整临近直立时的轮力和髋角，后倒允许在持续抬升并稳定缓滚后进入平衡。新增 912 组仿真中，完整站稳从 408 组增至 860 组。R40 的长腿矩阵 648/648 通过。R41 已编译核验，未烧录。
+
+[验证报告](../../docs/全功能R41验证.md) · [R41 HEX](R41_Build/Full_Function_Demo/Full_Function_Demo.hex) · [Keil 工程](R41_Build/Full_Function_Demo.uvprojx) · [912 组对照](R41_Build/validation/rise_compare.csv) · [源码差异](R41_Build/R41_changes.diff)
+
+# 全功能 R40 长腿触限时的蓝灯判定（已实测）
+
+R39 已烧录，用户确认照片中的长腿倒地姿态仍不亮蓝灯。无实机日志，具体拦截条件未确定。R40 在原有判定外增加约 0.5 秒的长腿静置检查，支持前倒、后倒和两腿不对称，保留收腿后复核。CH6 低位等待，CH2、CH3、CH4 回中。橙灯持续约 0.75 秒后可数单侧中段的白点。新增 648 组仿真全部就绪，619 组通过完整站稳标准，其中机械行程变化 504/504。R40 已烧录，长腿蓝灯判定实测通过。
+
+[验证与白点说明](../../docs/全功能R40验证.md) · [R40 HEX](R40_Build/Full_Function_Demo/Full_Function_Demo.hex) · [Keil 工程](R40_Build/Full_Function_Demo.uvprojx) · [648 组对照](R40_Build/validation/margin_compare.csv) · [源码差异](R40_Build/R40_changes.diff)
+
+# 全功能 R39 同腿两髋分别触限时的起身（已实测）
+
+R38 已实测，腿触限时仍有等不到蓝灯的情况。照片提示同一条腿的两髋可能分处折叠端和伸长端。R39 增加这类前后摔的就绪判断、脱离止挡及收腿后复核。新增闭环测试 500/500，原长腿 608/608。照片不能确认实际髋角或拒绝原因。若仍不亮蓝灯，优先看 [R39_GATE] 的 why、q10、P10、gap10 与 sweep。R39 已实测，照片中的姿态仍不亮蓝灯。
+
+[验证报告](../../docs/全功能R39验证.md) · [R39 HEX](R39_Build/Full_Function_Demo/Full_Function_Demo.hex) · [Keil 工程](R39_Build/Full_Function_Demo.uvprojx) · [500 组对照](R39_Build/validation/sweep_compare.csv) · [源码差异](R39_Build/R39_changes.diff)
+
+---
+
+# 全功能 R38 前后摔长腿起身（已实测）
+
+R37 已实测，前后摔在腿被伸到最长时仍偶发等不到蓝灯。R38 已通过 Horco 烧录并实测。增加长腿端点接地复核、低位短扰动处理和向内收腿检查。模型长腿前摔 304/304、后摔 304/304 完整站稳。无对应实机日志，读数偏差和抖动仅为可复现假设。若仍不亮蓝灯，查看 [R38_GATE] 中的 why、q10、L10、end、low_ms 和 need_ms。
+
+[验证报告](../../docs/全功能R38验证.md) · [R38 HEX](R38_Build/Full_Function_Demo/Full_Function_Demo.hex) · [Keil 工程](R38_Build/Full_Function_Demo.uvprojx) · [608 组对照](R38_Build/validation/long_compare.csv) · [源码差异](R38_Build/R38_changes.diff)
+
+---
+
+# 全功能 R37 前摔自启动（已实测）
+
+R37 以 R36 为基线，已通过 Horco 从实机 R35 升级到 R37，复位前后回读一致。最后检查为 MONITOR / NO_RC，六电机未使能。前摔时 CH6 保持低位、摇杆回中，普通姿态需静止 100 ms，新增的大倾角姿态需连续静止 180 ms。等蓝灯亮后再拨高一次。原前摔矩阵蓝灯由 90/120 提高到 120/120，完整站稳由 68/120 提高到 120/120，原来被拒绝的 30 组均站稳。新增相邻姿态 168/168。均为模型结果，重心偏移及额外轮力矩测试仍有未达标项。CH5 跳跃沿用 R36，已实测反馈见 R38。
+
+[验证及诊断](../../docs/全功能R37验证.md) · [R37 HEX](R37_Build/Full_Function_Demo/Full_Function_Demo.hex) · [保留 Horco 设置的 Keil 工程](R37_Build/Full_Function_Demo.uvprojx) · [原 30 组对照](R37_Build/validation/front30.csv) · [差异](R37_Build/R37_changes.diff)
+
+---
+
+# 全功能 R36 前摔就绪与小油门跳跃（已编译，未烧录）
+
+R35 已实测，前摔后偶尔等不到蓝灯，保持小油门时会蹲下后缓慢恢复。R36 已编译并核验，未烧录。模型中前倒短时扰动下蓝灯 100/100，侧倾和重力方向偏差组蓝灯 90/120、完整起身 68/120。小油门跳跃 180/180。实机重点核对 CH6 低位的 [R36_GATE] 和 [R36_JUMP] 的 last_prep、prep_mask。
+
+[验证及诊断](../../docs/全功能R36验证.md) · [R36 HEX](R36_Build/Full_Function_Demo/Full_Function_Demo.hex) · [保留 Horco 设置的 Keil 工程](R36_Build/Full_Function_Demo.uvprojx) · [差异](R36_Build/R36_changes.diff)
+
+---
+
+# 全功能 R35 中低速直行跳跃（已实测）
+
+R34 已实测。R35 中低速直行跳跃已实测。CH5 支持前后直行至约 2.1 m/s，预蹲逐渐收掉加速度，修正长延迟下提前判落地。仿真速度扫描 64/64，加速中触发 60/60。高摩擦松杆后 20/60 组末段仍有摆动，长延迟 27/108 组未获准蹬伸。
 
 [操作、拨杆时机与验证](../../docs/全功能R35验证.md) · [R35 HEX](R35_Build/Full_Function_Demo/Full_Function_Demo.hex) · [保留 Horco 设置的 Keil 工程](R35_Build/Full_Function_Demo.uvprojx) · [源码差异](R35_Build/R35_changes.diff)
 

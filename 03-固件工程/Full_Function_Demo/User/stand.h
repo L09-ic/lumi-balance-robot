@@ -15,7 +15,7 @@
 #define RISE_JOINT_CAP 2.87f /* includes MIT rounding margin */
 #define MOTOR_JUMP 8
 #define JUMP_PEAK 18.f
-#define JUMP_RUN_MAX 2.12f /* CH2 and commanded speed, m/s */
+#define JUMP_RUN_MAX 2.62f /* CH2 and commanded speed, m/s */
 #define JUMP_STALL_TICKS 12U /* 24 ms including the torque ramp */
 #define JUMP_RECOVER 16
 #define MOTOR_RIGHTING 2
@@ -121,6 +121,8 @@ typedef struct {
 } Sample;
 int support_pair(const Sample *s,float tolerance,int resting);
 int support_gaps(const Sample *s,float gap[2]);
+int margin_gaps(const Sample *s,float gap[2]);
+int parked_gaps(const Sample *s,float gap[2]);
 /* Motion command. speed m/s, turn rad/s (yaw-rate setpoint), leg m, leg_rate m/s.
    balance_step() treats a NULL command as speed 0, turn 0, leg=MOTION_LEG_CENTER
    (150 mm since 2026-12-18; was 120 mm), rate 0. */
@@ -130,9 +132,11 @@ typedef struct {
 #ifdef FULL_DEMO
 enum { J_IDLE, J_SQUAT, J_PUSH, J_TUCK, J_REACH, J_LAND, J_RETURN };
 typedef struct {
-    unsigned phase, ticks, ease, low, high, ready, stable, blocked, bumps, unsettled, push, air, land;
+    unsigned phase, ticks, ease, rolling, prep_mask, low, high, ready, stable, blocked, bumps, unsettled, push, air, land;
     uint32_t frame;
     int abort_push;
+    int vertical, rapid, cruise;
+    unsigned recent, samples; /* 24-bit clean history during cruise */
     float axis, travel;
     const char *cut;
     float crouch, start, request, speed, entry, ff, launch, last, past;
@@ -141,6 +145,11 @@ typedef enum { CURB_NONE, CURB_ROLLING, CURB_STEEP, CURB_LIFT } CurbMode;
 #endif
 typedef struct {
     float length[2], tilt[2], speed, path, yaw;
+#ifdef FULL_DEMO
+    float rise_bias;
+    unsigned rise_hold;
+    int fade_rise_bias;
+#endif
 #ifdef FIXED_R10
     float prev_hub[2], prev_mount, momentum, drive, load, compensation, trim, rate;
     int initialized;
@@ -275,7 +284,8 @@ typedef struct {
     float z_delta;
 #endif
 #ifdef FULL_DEMO
-    int moving, falling, stair_flight, rising, rear_fold, jumping, squatting;
+    int moving, falling, stair_flight, rising, rear_fold, front_fold, jumping, squatting;
+    float front_trim;
     unsigned gyro_only, shock_ticks;
     float speed, speed_lp, forward_acc;
 #endif

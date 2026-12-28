@@ -22,8 +22,14 @@ def run(task):
     # Optional R32 replay of residual forward drive near upright.
     # Wheel effort still goes through the same speed and torque bounds.
     noise=''
+    low_ticks=150
+    horizon=2000
+    qerr=None
     roll_error=0.
     if len(fixture)==4 and isinstance(fixture[-1],dict):
+        low_ticks=fixture[-1].get('low_ticks',150)
+        horizon=fixture[-1].get('horizon',2000)
+        qerr=fixture[-1].get('qerr')
         noise=fixture[-1].get('noise','')
         roll_error=m.radians(fixture[-1].get('roll_error',0.))
         fixture=fixture[:-1]
@@ -62,6 +68,7 @@ def run(task):
         mj.mj_forward(p,d)
     upright_ms=None; near_rate=0.; near_speed=0.
     gapmax=0.;first_lift=None;pre_pitch=0;rollout=0.
+    blue=False; low_reason=""
     rollers=(1,2) if sign>0 else (3,4)
     out=host.Vec();delay=deque([np.zeros(6),np.zeros(6)]);effort=np.zeros(6)
     previous=d.qvel[:3].copy();x0=d.qpos[0]
@@ -78,7 +85,7 @@ def run(task):
             lib.seed_imu(plant_sample(d)[12],plant_sample(d)[13]+roll_error)
             lib.estimated_pitch.restype=host.F
             lib.estimated_roll.restype=host.F
-            for k in range(-150,2000):
+            for k in range(-low_ticks,horizon):
                 a=plant_sample(d)
                 g=(d.qvel[:3]-previous)/.002;previous[:]=d.qvel[:3];g[2]+=9.81
                 g=np.clip(d.xmat[1].reshape(3,3).T@g/9.81,-6,6)
@@ -105,7 +112,35 @@ def run(task):
                     bias=(1 if noise=='positive' else -1)*sign*m.radians(7.6)
                     g=np.array([-m.sin(a[12]+bias),0.,m.cos(a[12]+bias)])
                 lib.inject_acc(*g)
-                st=lib.run_tick(host.Sample(*a),out,host.HIGH if k>=0 else host.LOW,0,0 if noise and k<0 else host.ERR)
+                # R38 optional encoder offset. Only modify firmware input,
+                # never plant state, stop monitoring or the scoring signals.
+                feedback=a
+                if qerr:
+                    feedback=list(a)
+                    for joint,err in zip((0,1,3,4),qerr):
+                        scale=1.
+                        if noise=='relax':
+                            scale=max(0.,min(1.,(m.radians(31.)-abs(a[joint]))/m.radians(4.)))
+                        if err and noise in ('edgeQ','edgeEach') and k<=1:
+                            shift=joint*5 if noise=='edgeEach' else 0
+                            err+=.2 if ((k+shift)//6)%2 else -.2
+                        feedback[joint]+=m.copysign(1.,a[joint])*m.radians(err)*scale
+                # R41 optional deterministic input jitter, including a single
+                # repeated velocity sample. Ground truth is never overwritten.
+                if noise.startswith('drive') and k>=0:
+                    phase=int(noise[5:])
+                    feedback=list(feedback)
+                    feedback[15]+=.036*m.sin(.51*k+phase)
+                    for j in (8,11):
+                        feedback[j]+=.28*m.sin(.37*k+phase+j)
+                    if k and (k+phase)%13==0:
+                        for j in (8,11):
+                            feedback[j]=previous_speed[j]
+                    previous_speed={j:feedback[j] for j in (8,11)}
+                st=lib.run_tick(host.Sample(*feedback),out,host.HIGH if k>=0 else host.LOW,0,0 if noise and k<0 else host.ERR)
+                if k==-1 and noise:
+                    blue=lib.led_color()==host.BLUE
+                    low_reason=lib.status_text().decode()
                 if lib.host_error_count():raise ValueError(lib.host_error_text())
                 if k>200 and abs(a[12])<5*host.DEG and st==RISING:
                     if upright_ms is None:upright_ms=k*2
@@ -121,7 +156,7 @@ def run(task):
                 if clearance>.01 and first_lift is None:first_lift=k*2
                 if not handoff:rollout+=.002*.068*abs((a[8]+a[11])*.5)
                 rate=max(rate,abs(a[15]))
-                if k>=1750:tail.append(float(d.qpos[0]))
+                if k>=horizon-250:tail.append(float(d.qpos[0]))
                 if st==host.HOLD and not handoff:handoff=k
                 roll=max(roll,abs(a[13]));travel=max(travel,abs(d.qpos[0]-x0))
                 tip=max(tip,-sign*a[12]);omega=max(omega,abs(a[8]),abs(a[11]))
@@ -147,7 +182,8 @@ def run(task):
                     else:stops.sample(d)
             ok=(st==host.HOLD and RISING in seq and not lib.read_tolerant() and
                 abs(a[12])<.07 and abs(a[13])<.07 and abs(d.qvel[0])<.10 and not stops.hits and rate<500*host.DEG and len(tail)==250 and np.ptp(tail)<.020)
-            return dict(surge=surge,version=dll.parent.parent.name,profile=profile,side=sign,length=l,drag=drag,mu=mu,com=com,settle=settle,ok=int(ok),
+            gate=dict(blue=int(blue),low_reason=low_reason) if noise else {}
+            return dict(**gate,surge=surge,version=dll.parent.parent.name,profile=profile,side=sign,length=l,drag=drag,mu=mu,com=com,settle=settle,ok=int(ok),
                 fixture_deg=round(m.degrees(fixture[0]),1) if fixture else '',initial_deg=round(pre_pitch,2),lift_ms=first_lift,clearance=round(gapmax*1000,1),spin=round(rollout,3),
                 seq='-'.join(str(i) for i in seq),end=k,reason=lib.status_text().decode(),
                 tol=lib.read_tolerant(),pitch=round(m.degrees(a[12]),2),roll=round(m.degrees(roll),2),
